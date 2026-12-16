@@ -36,11 +36,11 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
 
 ---
 
-## Prerequisites
+## Prerequisites & Compatibility
 
 * **Python 3.10+** (tested on Python 3.12 on Windows)
-* A **Samsung Smart TV (Tizen)** on the same local network as the host PC
-* Your own Athan audio or video file (e.g., `athan.mp3` or `athan.mp4`)
+* A **Samsung Smart TV (Tizen, 2016 or newer)** on the same local network/subnet as the host PC, supporting WebSocket remote control (port `8002`) and UPnP `AVTransport` / `RenderingControl`
+* Your own Athan audio or video file (e.g., `athan.mp3` or `athan.mp4`) — make sure you have the right/permission to use any media files you supply
 
 ---
 
@@ -69,19 +69,28 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
    On first run, `config.json` is created automatically. Open the dashboard in your browser at **`http://localhost:8089/`** (or from your phone on the same Wi-Fi at `http://<PC_LAN_IP>:8089/`).
 
 5. **Configure your TV & Prayer Times from the Website**
-   * Go to **TV & Power** $\rightarrow$ click **📡 Scan Network** (make sure the TV is ON the first time) $\rightarrow$ click **Use This TV** $\rightarrow$ **Save TV & Power Settings**.
-   * Go to **Prayer Times** $\rightarrow$ pick your timing source, method, location, and timezone $\rightarrow$ **Save Prayer Settings**.
-   * Go to **Audio & Media** $\rightarrow$ pick your media file from the dropdown and set per-prayer volumes $\rightarrow$ **Save Audio & Media**.
+   * Go to **TV & Power** → click **📡 Scan Network** (make sure the TV is ON the first time) → click **Use This TV** → **Save TV & Power Settings**.
+   * Go to **Prayer Times** → pick your timing source, method, location, and timezone → **Save Prayer Settings**.
+   * Go to **Audio & Media** → pick your media file from the dropdown and set per-prayer volumes → **Save Audio & Media**.
 
 ---
 
-## Samsung TV Setup
+## Samsung TV & Network Setup
 
 1. **Enable Wake-on-LAN (for waking from standby)**:
    On your TV remote, go to:
-   `Settings` $\rightarrow$ `Connection` (or `General & Privacy`) $\rightarrow$ `Network` $\rightarrow$ `Expert Settings` $\rightarrow$ turn **Power On with Mobile** (and **IP Remote**, if listed) **ON**.
+   `Settings` → `Connection` (or `General & Privacy`) → `Network` → `Expert Settings` → turn **Power On with Mobile** (and **IP Remote**, if listed) **ON**.
+   *(Tip: Wake-on-LAN is most reliable when the TV is connected over wired Ethernet; some models power down Wi-Fi in deep standby.)*
 2. **Approve Pairing Prompt (First Cast Only)**:
    The first time Athan Caster sends a WebSocket remote command (`KEY_PAUSE` / `KEY_RETURN`), your TV will display a prompt asking to allow **AthanCasterPC**. Select **Allow**—the token is saved automatically to `tv_token.txt`.
+3. **Allow Port `8089` Through Windows Firewall**:
+   * When Windows Defender Firewall prompts on first run, allow Python on **Private networks** so your TV can stream the Athan file and your phone can reach the dashboard.
+   * Alternatively, open an **Administrator PowerShell** and allow TCP port `8089` explicitly:
+     ```powershell
+     New-NetFirewallRule -DisplayName "Athan Caster (TCP 8089)" -Direction Inbound -Protocol TCP -LocalPort 8089 -Profile Private -Action Allow
+     ```
+4. **Recommended: Reserve Static LAN IPs (DHCP Reservation)**:
+   In your router settings, assign a fixed LAN IP (DHCP reservation) to your Samsung TV—and optionally your host PC—so IP changes after a router reboot don't break casting, Wake-on-LAN, or saved phone bookmarks.
 
 ---
 
@@ -119,11 +128,42 @@ python athan_caster.py --volume 8   # Test UPnP volume control
 
 ---
 
+## Troubleshooting
+
+| Symptom | Likely Cause & Fix |
+| :--- | :--- |
+| **TV does not appear in Scan Network** | Make sure the TV is powered **ON** and on the same subnet/VLAN as the PC. You can also enter the TV IP in **Lookup by IP Address** on the **TV & Power** tab. |
+| **TV wakes up or switches to media player, but nothing plays** | Windows Firewall is likely blocking inbound TCP port `8089`. Allow Python on **Private networks** (see Firewall step above), and confirm your media file is selected in **Audio & Media**. |
+| **TV won't wake from standby** | Verify **Power On with Mobile** is enabled in the TV's Network Expert Settings, double-check the MAC address in **TV & Power**, and test with `python athan_caster.py --wake`. Wired Ethernet is recommended over Wi-Fi. |
+| **Remote keys (`KEY_PAUSE` / `KEY_RETURN` / `KEY_POWER`) are ignored** | Delete `tv_token.txt`, run a test cast, and select **Allow** on the TV's pairing prompt. Check `athan_caster.log` for WebSocket errors. |
+| **Online prayer times fail to load** | If the PC is offline or the AlAdhan API is unreachable, Athan Caster automatically falls back to offline `adhanpy` calculations. Check `athan_caster.log` for details. |
+
+---
+
 ## Privacy & Security Notes
 
 * `config.json`, `tv_token.txt`, `*.log`, and media files are excluded via `.gitignore` so personal coordinates, TV tokens, MAC addresses, and private webhook URLs are never committed.
 * The built-in HTTP server strictly serves only the dashboard, `/api/*`, `/sw.js`, and the single active media file—sensitive local files (`config.json`, `tv_token.txt`, `.py`, `.log`) return `404`.
 * Because the dashboard is unauthenticated, run Athan Caster only on a trusted private home LAN (do not port-forward port `8089` to the public internet).
+
+---
+
+## Third-Party Libraries & Services
+
+This project relies on the following open-source libraries and optional services:
+
+* [samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api) (LGPL-3.0) — Samsung Smart TV WebSocket & REST API
+* [upnpclient](https://github.com/flyte/upnpclient) (MIT) — UPnP/DLNA `AVTransport` & `RenderingControl`
+* [adhanpy](https://github.com/alphahm/adhanpy) (MIT) — Offline astronomical prayer time calculations
+* [pystray](https://github.com/moses-palmer/pystray) (LGPL-3.0) & [Pillow](https://python-pillow.org/) (MIT-CMU) — System tray icon & notifications
+* [schedule](https://github.com/dbader/schedule) (MIT) & [requests](https://requests.readthedocs.io/) (Apache-2.0)
+* Optional external APIs: [AlAdhan Prayer Times API](https://aladhan.com/prayer-times-api) and [ntfy.sh](https://ntfy.sh/)
+
+---
+
+## Disclaimer
+
+This is an independent, unofficial open-source project and is **not affiliated with, endorsed by, or sponsored by Samsung Electronics Co., Ltd.** Samsung, Tizen, and SmartThings are trademarks of their respective owners. Users are responsible for providing their own audio/video media files.
 
 ---
 
