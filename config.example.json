@@ -1,0 +1,72 @@
+{
+  "tv_ip": "192.168.1.100",
+  "tv_mac": "AA:BB:CC:DD:EE:FF",
+  "media_filename": "athan.mp3",
+  "http_port": 8089,
+  "wake_on_lan": true,
+  "turn_off_if_woken": true,
+  "wake_timeout_sec": 25,
+  "athan_default_volume": 6,
+  "athan_volumes": {
+    "Fajr": 6,
+    "Dhuhr": 10,
+    "Asr": 10,
+    "Maghrib": 10,
+    "Isha": 10
+  },
+  "restore_volume": true,
+  "restore_mute": true,
+  "auto_resume_playback": false,
+  "max_athan_duration_sec": 240,
+  "fallback_hdmi_key": "",
+  "latitude": 21.4225,
+  "longitude": 39.8262,
+  "timezone": "Asia/Riyadh",
+  "prayer_source": "adhanpy",
+  "calculation_method": "UMM_AL_QURA",
+  "madhab": "SHAFI",
+  "aladhan_method": 4,
+  "aladhan_city": "Makkah",
+  "aladhan_country": "Saudi Arabia",
+  "manual_times": {
+    "Fajr": "04:45",
+    "Dhuhr": "11:45",
+    "Asr": "15:00",
+    "Maghrib": "17:30",
+    "Isha": "19:00"
+  },
+  "prayer_offsets_min": {
+    "Fajr": 0,
+    "Dhuhr": 0,
+    "Asr": 0,
+    "Maghrib": 0,
+    "Isha": 0
+  },
+  "notifications": {
+    "enabled": true,
+    "channels": {
+      "windows": true,
+      "browser": true,
+      "sound": true,
+      "webhook": false
+    },
+    "webhook_url": "",
+    "webhook_format": "ntfy",
+    "pre_prayer_minutes": 10,
+    "events": {
+      "pre_prayer_reminder": true,
+      "athan_started": true,
+      "athan_finished": false,
+      "athan_skipped_dnd": true,
+      "tv_woke_up": false,
+      "errors": true
+    },
+    "prayers": {
+      "Fajr": true,
+      "Dhuhr": true,
+      "Asr": true,
+      "Maghrib": true,
+      "Isha": true
+    }
+  }
+}

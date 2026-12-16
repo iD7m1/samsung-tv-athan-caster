@@ -1,0 +1,30 @@
+# Personal configuration, tokens & secrets (never commit!)
+config.json
+config.json.tmp
+tv_token.txt
+.env
+
+# Logs
+*.log
+*.log.*
+
+# User media files (bring your own Athan audio/video)
+*.mp3
+*.mp4
+*.m4a
+*.wav
+*.aac
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

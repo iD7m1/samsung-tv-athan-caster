@@ -1,0 +1,132 @@
+# Athan Caster for Samsung Smart TV
+
+Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`) to your Samsung Smart TV at every prayer time—with Wake-on-LAN standby support, automatic volume/mute restoration, multiple prayer timing sources, mobile-friendly web controls, and configurable notifications.
+
+![Desktop Dashboard](docs/screenshots/dashboard-desktop.png)
+
+## Features
+
+* **Audio & Video DLNA Casting**: Built-in HTTP 206 Byte-Range DLNA server supporting `.mp3`, `.mp4`, `.m4a`, `.wav`, and `.aac`.
+* **Smart TV State Restoration**:
+  * Pauses currently playing TV content before casting.
+  * Changes TV volume & unmutes only **after** Athan playback begins (preventing loud spikes on whatever was playing before).
+  * Restores your original volume, mute state, and previous screen/app when finished.
+* **Wake-on-LAN & Standby Handling**: Detects deep and soft standby, wakes the TV via directed broadcast Wake-on-LAN, waits for UPnP services to boot, plays Athan, and puts the TV back to standby afterward (with verification retries).
+* **Multiple Prayer Timing Sources**:
+  * **Offline (`adhanpy`)**: 11 calculation authorities (Umm al-Qura, MWL, Egyptian, Karachi, ISNA, Dubai, Kuwait, Qatar, Singapore, Moonsighting Committee, UOIF) + Shafi/Hanafi Madhab.
+  * **Online (AlAdhan API)**: 19 calculation authorities by coordinates or by City & Country, with automatic offline fallback.
+  * **Manual Fixed Times** + per-prayer minute offsets (`-60` to `+60` min) and live **Preview Times** before saving.
+* **Responsive Web Dashboard (`http://<PC_IP>:8089/`)**:
+  * Edit all configuration live (persisted to `config.json`).
+  * **One-Click TV Auto-Discovery** (SSDP/UPnP + ARP + Samsung REST API) and IP lookup to autofill IP & MAC.
+  * **Do Not Disturb (DND)**: Pause for 1h/3h, skip only the next prayer, or resume anytime.
+  * **Service Control**: Restart or shut down the daemon directly from the web UI or taskbar tray.
+* **Configurable Multi-Channel Notifications**:
+  * Windows taskbar tray notifications, in-page browser alerts & chime, and mobile lock-screen push via **ntfy.sh**, **Discord**, or generic **JSON webhooks**.
+  * Granular toggles for pre-prayer reminders (customizable lead time), Athan start/finish, DND skips, TV wake/standby, errors, and per-prayer filters.
+* **Windows Daemon Ready**: Prevents Windows system sleep (while letting the monitor sleep), includes a silent background launcher (`run_silent.vbs`), and shows a live system tray icon.
+
+### Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-mobile.png" alt="Mobile Dashboard" width="260" />
+  <img src="docs/screenshots/tv-discovery.png" alt="TV Discovery" width="260" />
+  <img src="docs/screenshots/prayer-settings.png" alt="Prayer Settings" width="260" />
+</p>
+
+---
+
+## Prerequisites
+
+* **Python 3.10+** (tested on Python 3.12 on Windows)
+* A **Samsung Smart TV (Tizen)** on the same local network as the host PC
+* Your own Athan audio or video file (e.g., `athan.mp3` or `athan.mp4`)
+
+---
+
+## Quick Start
+
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/iDee-z/samsung-tv-athan-caster.git
+   cd samsung-tv-athan-caster
+   ```
+
+2. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Add your Athan media file**
+   Place your audio or video file (e.g., `athan.mp3` or `athan.mp4`) inside the project folder.
+
+4. **Start Athan Caster**
+   ```bash
+   python athan_caster.py
+   ```
+   *(Or double-click `start_athan.bat` on Windows.)*
+
+   On first run, `config.json` is created automatically. Open the dashboard in your browser at **`http://localhost:8089/`** (or from your phone on the same Wi-Fi at `http://<PC_LAN_IP>:8089/`).
+
+5. **Configure your TV & Prayer Times from the Website**
+   * Go to **TV & Power** $\rightarrow$ click **📡 Scan Network** (make sure the TV is ON the first time) $\rightarrow$ click **Use This TV** $\rightarrow$ **Save TV & Power Settings**.
+   * Go to **Prayer Times** $\rightarrow$ pick your timing source, method, location, and timezone $\rightarrow$ **Save Prayer Settings**.
+   * Go to **Audio & Media** $\rightarrow$ pick your media file from the dropdown and set per-prayer volumes $\rightarrow$ **Save Audio & Media**.
+
+---
+
+## Samsung TV Setup
+
+1. **Enable Wake-on-LAN (for waking from standby)**:
+   On your TV remote, go to:
+   `Settings` $\rightarrow$ `Connection` (or `General & Privacy`) $\rightarrow$ `Network` $\rightarrow$ `Expert Settings` $\rightarrow$ turn **Power On with Mobile** (and **IP Remote**, if listed) **ON**.
+2. **Approve Pairing Prompt (First Cast Only)**:
+   The first time Athan Caster sends a WebSocket remote command (`KEY_PAUSE` / `KEY_RETURN`), your TV will display a prompt asking to allow **AthanCasterPC**. Select **Allow**—the token is saved automatically to `tv_token.txt`.
+
+---
+
+## Mobile Lock-Screen Notifications (`ntfy`)
+
+Mobile browsers block OS web push notifications on plain LAN HTTP (`http://192.168.x.x:8089`). For reliable lock-screen alerts on Android and iPhone even when the browser is closed:
+
+1. Open the **Notifications** tab on the dashboard.
+2. Click **✨ Generate Phone ntfy Topic** and **📋 Copy Topic**.
+3. Click **💾 Save Notification Settings**.
+4. Install the free **ntfy** app (Google Play / App Store), tap **`+`**, and subscribe to your copied topic.
+5. Click **🔔 Send Test Notification** to verify delivery.
+
+Discord webhooks and generic JSON POST webhooks are also supported in the same tab.
+
+---
+
+## Running Silently on Windows Boot
+
+* Double-click **`run_silent.vbs`** to run Athan Caster invisibly in the background with a Windows system tray icon (no console window).
+* To start automatically on login: press `Win + R`, type `shell:startup`, and drop a shortcut to `run_silent.vbs` into that folder.
+
+---
+
+## CLI Options
+
+```bash
+python athan_caster.py              # Run daemon + web dashboard + tray icon
+python athan_caster.py --no-tray    # Run headless without system tray icon
+python athan_caster.py --times      # Print today's prayer schedule and exit
+python athan_caster.py --test       # Trigger an immediate test cast
+python athan_caster.py --wake       # Test Wake-on-LAN against the configured TV
+python athan_caster.py --volume 8   # Test UPnP volume control
+```
+
+---
+
+## Privacy & Security Notes
+
+* `config.json`, `tv_token.txt`, `*.log`, and media files are excluded via `.gitignore` so personal coordinates, TV tokens, MAC addresses, and private webhook URLs are never committed.
+* The built-in HTTP server strictly serves only the dashboard, `/api/*`, `/sw.js`, and the single active media file—sensitive local files (`config.json`, `tv_token.txt`, `.py`, `.log`) return `404`.
+* Because the dashboard is unauthenticated, run Athan Caster only on a trusted private home LAN (do not port-forward port `8089` to the public internet).
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.

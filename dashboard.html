@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='30' fill='%2310b981'/><circle cx='32' cy='32' r='16' fill='%23ffffff'/><circle cx='39' cy='28' r='15' fill='%2310b981'/></svg>">
+    <title>Athan Caster Control</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #090e1a;
+            --card: #131c31;
+            --card-alt: #0f172a;
+            --border: #1e2c4f;
+            --primary: #10b981;
+            --primary-hover: #059669;
+            --amber: #f59e0b;
+            --blue: #3b82f6;
+            --red: #ef4444;
+            --text: #f8fafc;
+            --muted: #94a3b8;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 16px 14px 64px;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 720px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .header {
+            text-align: center;
+            padding: 8px 0 4px;
+        }
+        .header h1 {
+            font-size: 1.55rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        .pill-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.84rem;
+            font-weight: 600;
+            max-width: 100%;
+            text-align: center;
+            line-height: 1.3;
+            overflow-wrap: anywhere;
+        }
+        .badge-active { background: rgba(16, 185, 129, 0.18); color: var(--primary); border: 1px solid var(--primary); }
+        .badge-dnd { background: rgba(245, 158, 11, 0.18); color: var(--amber); border: 1px solid var(--amber); }
+        .badge-stopped { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid var(--red); }
+        .badge-info { background: rgba(59, 130, 246, 0.15); color: #93c5fd; border: 1px solid #2563eb; font-weight: 500; }
+
+        /* Navigation Tabs */
+        .tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 5px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+        .tab-btn {
+            flex: 1 1 auto;
+            padding: 9px 10px;
+            border: none;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .tab-btn.active {
+            background: var(--primary);
+            color: #04130d;
+        }
+        .tab-panel { display: none; flex-direction: column; gap: 14px; }
+        .tab-panel.active { display: flex; }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.28);
+            min-width: 0;
+            overflow: hidden;
+        }
+        .card h3 {
+            font-size: 0.9rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-bottom: 12px;
+        }
+        .subnote {
+            font-size: 0.82rem;
+            color: var(--muted);
+            margin-bottom: 12px;
+            line-height: 1.4;
+        }
+
+        .grid-buttons {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .grid-2:last-child { margin-bottom: 0; }
+        .grid-2 > .field { margin-bottom: 0; }
+        .grid-5 {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .grid-5 > .field { margin-bottom: 0; }
+        .prayer-checks {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .prayer-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 12px;
+            border-radius: 20px;
+            background: var(--card-alt);
+            border: 1px solid var(--border);
+            font-size: 0.88rem;
+            font-weight: 500;
+            color: var(--text);
+            cursor: pointer;
+            user-select: none;
+        }
+        @media (max-width: 560px) {
+            .grid-2 { grid-template-columns: 1fr; }
+            .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .grid-buttons button { padding: 11px 8px; font-size: 0.84rem; }
+            .save-bar { justify-content: stretch; }
+            .save-bar button { flex: 1 1 140px; }
+        }
+
+        button {
+            padding: 11px 14px;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.12s ease, opacity 0.15s ease;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            color: white;
+        }
+        button:active { transform: scale(0.98); }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
+        .btn-amber { background: #d97706; }
+        .btn-amber:hover { background: #b45309; }
+        .btn-emerald { background: var(--primary); color: #04130d; }
+        .btn-emerald:hover { background: var(--primary-hover); color: #fff; }
+        .btn-blue { background: #2563eb; }
+        .btn-blue:hover { background: #1d4ed8; }
+        .btn-slate { background: #334155; }
+        .btn-slate:hover { background: #475569; }
+        .btn-red { background: #dc2626; }
+        .btn-red:hover { background: #b91c1c; }
+        .btn-sm { padding: 7px 11px; font-size: 0.82rem; }
+        .live-alert {
+            display: none;
+            background: var(--card);
+            border: 1px solid var(--primary);
+            border-left: 4px solid var(--primary);
+            border-radius: 10px;
+            padding: 12px 14px;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+            box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .live-alert.warning { border-color: var(--amber); border-left-color: var(--amber); }
+        .live-alert.error { border-color: var(--red); border-left-color: var(--red); }
+        .ntfy-box {
+            margin-top: 10px;
+            padding: 11px 12px;
+            border-radius: 8px;
+            background: var(--card-alt);
+            border: 1px dashed var(--border);
+            font-size: 0.82rem;
+            color: var(--muted);
+            line-height: 1.5;
+        }
+        .ntfy-box code { color: #a7f3d0; font-size: 0.86rem; word-break: break-all; }
+
+        /* Form Elements */
+        .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+        .field:last-child { margin-bottom: 0; }
+        label { font-size: 0.83rem; color: var(--muted); font-weight: 600; }
+        input[type="text"], input[type="number"], input[type="time"], input[type="url"], select {
+            width: 100%;
+            padding: 9px 11px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--card-alt);
+            color: var(--text);
+            font-size: 0.92rem;
+            outline: none;
+        }
+        input:focus, select:focus { border-color: var(--primary); }
+
+        .toggle-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 9px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.06);
+            gap: 12px;
+        }
+        .toggle-row:last-child { border-bottom: none; }
+        .toggle-label { font-size: 0.92rem; font-weight: 500; }
+        .toggle-sub { font-size: 0.78rem; color: var(--muted); display: block; margin-top: 2px; }
+        input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--primary);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .inline-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: flex-end;
+        }
+        .inline-row > .field {
+            flex: 1 1 190px;
+            min-width: 0;
+            margin-bottom: 0;
+        }
+        @media (max-width: 560px) {
+            .inline-row > .field { flex: 1 0 100%; }
+            .inline-row > button { flex: 1 1 130px; }
+        }
+
+        /* Prayer Schedule List */
+        .prayer-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.06);
+        }
+        .prayer-row:last-child { border-bottom: none; }
+        .prayer-name { font-weight: 600; font-size: 1rem; }
+        .prayer-time { font-family: monospace; font-size: 1.08rem; }
+        .meta-pill {
+            font-size: 0.76rem;
+            color: var(--muted);
+            background: rgba(255,255,255,0.06);
+            padding: 2px 7px;
+            border-radius: 8px;
+            margin-left: 6px;
+        }
+        .tag-passed { color: var(--muted); font-size: 0.8rem; }
+        .tag-next { background: var(--primary); color: #04130d; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; }
+        .tag-upcoming { color: #93c5fd; font-size: 0.8rem; }
+
+        /* Discovered TV Card */
+        .tv-result {
+            background: var(--card-alt);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+            margin-top: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .tv-result.selected { border-color: var(--primary); }
+        .tv-meta { font-size: 0.82rem; color: var(--muted); margin-top: 3px; font-family: monospace; }
+
+        /* Notification Feed */
+        .notif-item {
+            background: var(--card-alt);
+            border-left: 3px solid var(--primary);
+            border-radius: 6px;
+            padding: 9px 12px;
+            margin-bottom: 8px;
+            font-size: 0.86rem;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            line-height: 1.4;
+        }
+        .notif-item.warning { border-left-color: var(--amber); }
+        .notif-item.error { border-left-color: var(--red); }
+        .notif-head { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 3px; gap: 8px; flex-wrap: wrap; }
+        .notif-time { font-size: 0.75rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
+
+        .save-bar {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+            align-items: center;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        .banner-warn {
+            background: rgba(245, 158, 11, 0.18);
+            border: 1px solid var(--amber);
+            color: #fde68a;
+            padding: 10px 14px;
+            border-radius: 10px;
+            font-size: 0.86rem;
+            display: none;
+        }
+        .toast {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #1e293b;
+            border: 1px solid var(--primary);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+            font-size: 0.9rem;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            z-index: 999;
+            max-width: 90vw;
+            text-align: center;
+        }
+        .toast.show { opacity: 1; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🕌 Athan Caster</h1>
+            <div class="pill-row">
+                <div id="statusBadge" class="status-badge badge-active">● Checking Status...</div>
+                <div id="sourceBadge" class="status-badge badge-info">Source: ...</div>
+                <div id="mediaBadge" class="status-badge badge-info">Media: ...</div>
+            </div>
+        </div>
+
+        <div id="restartBanner" class="banner-warn" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span>HTTP port changed in <code>config.json</code>. Restart Athan Caster for the new port to take effect.</span>
+            <button class="btn-amber btn-sm" onclick="serviceControl('restart')">🔄 Restart Now</button>
+        </div>
+
+        <div id="shutdownBanner" class="banner-warn" style="border-color:var(--red); background:rgba(239,68,68,0.16); color:#fecaca;">
+            Athan Caster service is stopped. Run <code>start_athan.bat</code> or <code>run_silent.vbs</code> on the PC to start it again.
+        </div>
+
+        <div id="liveAlertBanner" class="live-alert">
+            <div>
+                <div id="liveAlertTitle" style="font-weight:700; font-size:0.95rem;"></div>
+                <div id="liveAlertMsg" style="font-size:0.85rem; color:var(--muted); margin-top:2px;"></div>
+            </div>
+            <button class="btn-slate btn-sm" onclick="dismissLiveAlert()" aria-label="Dismiss">✕</button>
+        </div>
+
+        <nav class="tabs" role="tablist">
+            <button class="tab-btn active" onclick="switchTab('dashboard', this)">Dashboard</button>
+            <button class="tab-btn" onclick="switchTab('tv', this)">TV &amp; Power</button>
+            <button class="tab-btn" onclick="switchTab('prayers', this)">Prayer Times</button>
+            <button class="tab-btn" onclick="switchTab('audio', this)">Audio &amp; Media</button>
+            <button class="tab-btn" onclick="switchTab('notifications', this)">Notifications</button>
+        </nav>
+
+        <!-- ================= TAB 1: DASHBOARD ================= -->
+        <section id="tab-dashboard" class="tab-panel active">
+            <div class="card">
+                <h3>Do Not Disturb (DND)</h3>
+                <div class="grid-buttons">
+                    <button class="btn-amber" onclick="callApi('/api/dnd?action=pause&hours=1')">⏸ Pause 1 Hour</button>
+                    <button class="btn-amber" onclick="callApi('/api/dnd?action=pause&hours=3')">⏸ Pause 3 Hours</button>
+                    <button class="btn-amber" onclick="callApi('/api/dnd?action=skip_next')">⏭ Skip Next Prayer</button>
+                    <button class="btn-emerald" onclick="callApi('/api/dnd?action=resume')">▶ Resume Active</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Today's Prayer Schedule</h3>
+                <div id="prayerList">Loading prayer times...</div>
+            </div>
+
+            <div class="card">
+                <h3>Testing &amp; Diagnostics</h3>
+                <div class="grid-buttons">
+                    <button class="btn-blue" onclick="callApi('/api/test?action=cast')">▶ Cast Test Athan</button>
+                    <button class="btn-slate" onclick="callApi('/api/test?action=wake')">📺 Test Wake TV</button>
+                    <button class="btn-slate" onclick="callApi('/api/test?action=volume')">🔊 Test Volume</button>
+                    <button class="btn-slate" onclick="callApi('/api/test?action=notify')">🔔 Test Notification</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="margin-bottom:0;">Recent Activity &amp; Notifications</h3>
+                    <button class="btn-slate btn-sm" onclick="clearNotifications()">Clear</button>
+                </div>
+                <div id="notificationFeed" class="subnote">No notifications yet.</div>
+            </div>
+
+            <div class="card">
+                <h3>Service Control</h3>
+                <p class="subnote">Restart to reload settings/HTTP port, or shut down the background daemon on the host PC.</p>
+                <div class="grid-buttons">
+                    <button class="btn-amber" onclick="serviceControl('restart')">🔄 Restart Service</button>
+                    <button class="btn-red" onclick="serviceControl('shutdown')">⏻ Shut Down Service</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= TAB 2: TV & POWER ================= -->
+        <section id="tab-tv" class="tab-panel">
+            <div class="card">
+                <h3>Find Samsung TV on Network</h3>
+                <p class="subnote">Scan your LAN for Samsung Smart TVs or look up a specific IP to automatically fill the TV IP and MAC address.</p>
+                <div class="inline-row" style="margin-bottom:10px;">
+                    <div class="field">
+                        <label for="lookupIpInput">Lookup by IP Address</label>
+                        <input type="text" id="lookupIpInput" placeholder="e.g. 192.168.1.100">
+                    </div>
+                    <button class="btn-slate" onclick="lookupTv()">🔍 Lookup IP</button>
+                    <button class="btn-blue" id="scanTvBtn" onclick="scanTvs()">📡 Scan Network</button>
+                </div>
+                <div id="tvDiscoveryResults"></div>
+            </div>
+
+            <div class="card">
+                <h3>TV Connection &amp; Standby</h3>
+                <div class="grid-2">
+                    <div class="field">
+                        <label for="cfg_tv_ip">TV IP Address</label>
+                        <input type="text" id="cfg_tv_ip" placeholder="192.168.1.100">
+                    </div>
+                    <div class="field">
+                        <label for="cfg_tv_mac">TV MAC Address (for Wake-on-LAN)</label>
+                        <input type="text" id="cfg_tv_mac" placeholder="AA:BB:CC:DD:EE:FF">
+                    </div>
+                </div>
+
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Wake-on-LAN</span>
+                        <span class="toggle-sub">Automatically turn TV on from standby for Athan</span>
+                    </div>
+                    <input type="checkbox" id="cfg_wake_on_lan">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Turn TV Off After Athan (if woken)</span>
+                        <span class="toggle-sub">Return TV to standby when playback completes</span>
+                    </div>
+                    <input type="checkbox" id="cfg_turn_off_if_woken">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Auto Resume Previous Playback</span>
+                        <span class="toggle-sub">Send KEY_PLAY after exiting DLNA player</span>
+                    </div>
+                    <input type="checkbox" id="cfg_auto_resume_playback">
+                </div>
+
+                <div class="grid-2" style="margin-top:12px;">
+                    <div class="field">
+                        <label for="cfg_wake_timeout_sec">Wake Timeout (seconds)</label>
+                        <input type="number" id="cfg_wake_timeout_sec" min="5" max="120">
+                    </div>
+                    <div class="field">
+                        <label for="cfg_max_athan_duration_sec">Safety Timeout (seconds)</label>
+                        <input type="number" id="cfg_max_athan_duration_sec" min="30" max="1800">
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="cfg_fallback_hdmi_key">Fallback HDMI Key (optional, e.g. KEY_HDMI1)</label>
+                    <input type="text" id="cfg_fallback_hdmi_key" placeholder="Leave blank to use KEY_RETURN">
+                </div>
+
+                <div class="save-bar">
+                    <button class="btn-emerald" onclick="saveConfig()">💾 Save TV &amp; Power Settings</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= TAB 3: PRAYER TIMES ================= -->
+        <section id="tab-prayers" class="tab-panel">
+            <div class="card">
+                <h3>Prayer Timing Source</h3>
+                <div class="grid-2">
+                    <div class="field">
+                        <label for="cfg_prayer_source">Timing Source</label>
+                        <select id="cfg_prayer_source" onchange="updatePrayerSourceFields()">
+                            <option value="adhanpy">Offline — adhanpy (Local Calculation)</option>
+                            <option value="aladhan">Online — AlAdhan API (Coordinates)</option>
+                            <option value="aladhan_city">Online — AlAdhan API (City &amp; Country)</option>
+                            <option value="manual">Manual Fixed Times</option>
+                        </select>
+                    </div>
+                    <div class="field" id="madhabWrap">
+                        <label for="cfg_madhab">Asr Juristic Method (Madhab)</label>
+                        <select id="cfg_madhab"></select>
+                    </div>
+                </div>
+
+                <div class="field" id="adhanpyMethodWrap">
+                    <label for="cfg_calculation_method">Offline Calculation Authority</label>
+                    <select id="cfg_calculation_method"></select>
+                </div>
+
+                <div class="field" id="aladhanMethodWrap" style="display:none;">
+                    <label for="cfg_aladhan_method">AlAdhan Authority / Method</label>
+                    <select id="cfg_aladhan_method"></select>
+                </div>
+
+                <div class="grid-2" id="cityCountryWrap" style="display:none;">
+                    <div class="field">
+                        <label for="cfg_aladhan_city">City</label>
+                        <input type="text" id="cfg_aladhan_city" placeholder="Makkah">
+                    </div>
+                    <div class="field">
+                        <label for="cfg_aladhan_country">Country</label>
+                        <input type="text" id="cfg_aladhan_country" placeholder="Saudi Arabia">
+                    </div>
+                </div>
+
+                <div id="coordsWrap">
+                    <div class="grid-2">
+                        <div class="field">
+                            <label for="cfg_latitude">Latitude</label>
+                            <input type="number" step="0.0001" id="cfg_latitude">
+                        </div>
+                        <div class="field">
+                            <label for="cfg_longitude">Longitude</label>
+                            <input type="number" step="0.0001" id="cfg_longitude">
+                        </div>
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <button class="btn-slate btn-sm" onclick="useBrowserLocation()">📍 Use Browser Location</button>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="cfg_timezone">IANA Timezone (e.g. Asia/Riyadh, Europe/London, America/New_York)</label>
+                    <input type="text" id="cfg_timezone" placeholder="Asia/Riyadh">
+                </div>
+
+                <div id="manualTimesWrap" style="display:none;">
+                    <label style="display:block; margin-bottom:8px;">Manual Prayer Times (24-Hour HH:MM)</label>
+                    <div class="grid-5">
+                        <div class="field"><label for="manual_Fajr">Fajr</label><input type="time" id="manual_Fajr"></div>
+                        <div class="field"><label for="manual_Dhuhr">Dhuhr</label><input type="time" id="manual_Dhuhr"></div>
+                        <div class="field"><label for="manual_Asr">Asr</label><input type="time" id="manual_Asr"></div>
+                        <div class="field"><label for="manual_Maghrib">Maghrib</label><input type="time" id="manual_Maghrib"></div>
+                        <div class="field"><label for="manual_Isha">Isha</label><input type="time" id="manual_Isha"></div>
+                    </div>
+                </div>
+
+                <label style="display:block; margin:12px 0 8px;">Minute Offsets (-60 to +60 min)</label>
+                <div class="grid-5">
+                    <div class="field"><label for="offset_Fajr">Fajr</label><input type="number" id="offset_Fajr" min="-60" max="60"></div>
+                    <div class="field"><label for="offset_Dhuhr">Dhuhr</label><input type="number" id="offset_Dhuhr" min="-60" max="60"></div>
+                    <div class="field"><label for="offset_Asr">Asr</label><input type="number" id="offset_Asr" min="-60" max="60"></div>
+                    <div class="field"><label for="offset_Maghrib">Maghrib</label><input type="number" id="offset_Maghrib" min="-60" max="60"></div>
+                    <div class="field"><label for="offset_Isha">Isha</label><input type="number" id="offset_Isha" min="-60" max="60"></div>
+                </div>
+
+                <div id="previewBox" style="margin-top:12px;"></div>
+
+                <div class="save-bar">
+                    <button class="btn-slate" onclick="previewPrayers()">👁 Preview Times</button>
+                    <button class="btn-emerald" onclick="saveConfig()">💾 Save Prayer Settings</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= TAB 4: AUDIO & MEDIA ================= -->
+        <section id="tab-audio" class="tab-panel">
+            <div class="card">
+                <h3>Media File &amp; Streaming</h3>
+                <div class="grid-2">
+                    <div class="field">
+                        <label for="cfg_media_select">Available Media Files</label>
+                        <select id="cfg_media_select" onchange="onMediaSelectChange()">
+                            <option value="">-- Custom filename --</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cfg_media_filename">Active Media Filename</label>
+                        <input type="text" id="cfg_media_filename" placeholder="athan.mp3">
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="cfg_http_port">Local HTTP Server Port (restart required if changed)</label>
+                    <input type="number" id="cfg_http_port" min="1024" max="65535">
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>TV Volume Profiles</h3>
+                <div class="field">
+                    <label for="cfg_athan_default_volume">Default / Test Volume (0–100)</label>
+                    <input type="number" id="cfg_athan_default_volume" min="0" max="100">
+                </div>
+                <div class="grid-5">
+                    <div class="field"><label for="vol_Fajr">Fajr</label><input type="number" id="vol_Fajr" min="0" max="100"></div>
+                    <div class="field"><label for="vol_Dhuhr">Dhuhr</label><input type="number" id="vol_Dhuhr" min="0" max="100"></div>
+                    <div class="field"><label for="vol_Asr">Asr</label><input type="number" id="vol_Asr" min="0" max="100"></div>
+                    <div class="field"><label for="vol_Maghrib">Maghrib</label><input type="number" id="vol_Maghrib" min="0" max="100"></div>
+                    <div class="field"><label for="vol_Isha">Isha</label><input type="number" id="vol_Isha" min="0" max="100"></div>
+                </div>
+
+                <div class="toggle-row" style="margin-top:8px;">
+                    <div>
+                        <span class="toggle-label">Restore Original Volume</span>
+                        <span class="toggle-sub">Revert TV volume after Athan ends</span>
+                    </div>
+                    <input type="checkbox" id="cfg_restore_volume">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Restore Mute State</span>
+                        <span class="toggle-sub">Temporarily unmute for Athan if TV was muted, then re-mute</span>
+                    </div>
+                    <input type="checkbox" id="cfg_restore_mute">
+                </div>
+
+                <div class="save-bar">
+                    <button class="btn-emerald" onclick="saveConfig()">💾 Save Audio &amp; Media</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= TAB 5: NOTIFICATIONS ================= -->
+        <section id="tab-notifications" class="tab-panel">
+            <div class="card">
+                <h3>Notification Channels</h3>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Enable Notifications</span>
+                        <span class="toggle-sub">Master switch for all reminders and alerts</span>
+                    </div>
+                    <input type="checkbox" id="notif_enabled">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Windows Desktop / Tray Toasts</span>
+                        <span class="toggle-sub">Native Windows notifications via the taskbar tray icon</span>
+                    </div>
+                    <input type="checkbox" id="notif_ch_windows">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">In-Page &amp; Browser Alerts</span>
+                        <span class="toggle-sub" id="browserPermStatus">Checking browser capabilities...</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <button class="btn-slate btn-sm" id="notifPermBtn" onclick="requestBrowserNotifPerm()">Enable</button>
+                        <input type="checkbox" id="notif_ch_browser">
+                    </div>
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">In-Page Alert Chime</span>
+                        <span class="toggle-sub">Play a gentle chime &amp; vibrate on your phone while this page is open</span>
+                    </div>
+                    <input type="checkbox" id="notif_ch_sound">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Mobile / Webhook Push (ntfy / Discord / JSON)</span>
+                        <span class="toggle-sub">Recommended for Android &amp; iPhone lock-screen push notifications</span>
+                    </div>
+                    <input type="checkbox" id="notif_ch_webhook">
+                </div>
+                <div class="grid-2" style="margin-top:10px;">
+                    <div class="field">
+                        <label for="notif_webhook_format">Webhook Format</label>
+                        <select id="notif_webhook_format">
+                            <option value="ntfy">ntfy.sh (Phone Push + Title)</option>
+                            <option value="discord">Discord Webhook</option>
+                            <option value="json">Generic JSON POST</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="notif_webhook_url">Webhook URL</label>
+                        <input type="url" id="notif_webhook_url" placeholder="https://ntfy.sh/my-athan-topic">
+                    </div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                    <button class="btn-blue btn-sm" type="button" onclick="generateNtfyTopic()">✨ Generate Phone ntfy Topic</button>
+                    <button class="btn-slate btn-sm" type="button" id="copyNtfyBtn" style="display:none;" onclick="copyNtfyTopic()">📋 Copy Topic</button>
+                </div>
+                <div id="ntfyHelperBox" class="ntfy-box" style="display:none;"></div>
+            </div>
+
+            <div class="card">
+                <h3>Which Notifications to Receive</h3>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Pre-Prayer Reminder</span>
+                        <span class="toggle-sub">Notify before each prayer starts</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_pre_prayer_reminder">
+                </div>
+                <div class="field" style="margin-top:8px;">
+                    <label for="notif_pre_prayer_minutes">Reminder Lead Time (minutes before prayer, 0–60)</label>
+                    <input type="number" id="notif_pre_prayer_minutes" min="0" max="60">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Athan Started Playing</span>
+                        <span class="toggle-sub">Alert when Athan begins casting to TV</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_athan_started">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Athan Finished &amp; Restored</span>
+                        <span class="toggle-sub">Alert after playback completes</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_athan_finished">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Prayer Skipped (DND)</span>
+                        <span class="toggle-sub">Alert when DND suppresses a prayer</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_athan_skipped_dnd">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">TV Woke Up / Returned to Standby</span>
+                        <span class="toggle-sub">Alert on Wake-on-LAN and standby transitions</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_tv_woke_up">
+                </div>
+                <div class="toggle-row">
+                    <div>
+                        <span class="toggle-label">Errors &amp; API Fallbacks</span>
+                        <span class="toggle-sub">Alert if TV is unreachable or online prayer API fails</span>
+                    </div>
+                    <input type="checkbox" id="notif_ev_errors">
+                </div>
+
+                <label style="display:block; margin:14px 0 8px;">Notify for Specific Prayers</label>
+                <div class="prayer-checks">
+                    <label class="prayer-chip"><input type="checkbox" id="notif_pr_Fajr"> Fajr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="notif_pr_Dhuhr"> Dhuhr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="notif_pr_Asr"> Asr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="notif_pr_Maghrib"> Maghrib</label>
+                    <label class="prayer-chip"><input type="checkbox" id="notif_pr_Isha"> Isha</label>
+                </div>
+
+                <div class="save-bar">
+                    <button class="btn-slate" onclick="callApi('/api/test?action=notify')">🔔 Send Test Notification</button>
+                    <button class="btn-emerald" onclick="saveConfig()">💾 Save Notification Settings</button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <div id="toast" class="toast">Action submitted</div>
+
+    <script>
+        const PRAYERS = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+        let currentConfig = null;
+        let lastSeenNotifId = null;
+        let statusTimer = null;
+        let audioCtx = null;
+
+        function unlockAudio() {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            if (!audioCtx) audioCtx = new Ctx();
+            if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        }
+        document.addEventListener('pointerdown', unlockAudio, { passive: true });
+
+        function playAlertChime() {
+            try {
+                const Ctx = window.AudioContext || window.webkitAudioContext;
+                if (!Ctx) return;
+                if (!audioCtx) audioCtx = new Ctx();
+                if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+                const now = audioCtx.currentTime;
+                [523.25, 659.25].forEach((freq, idx) => {
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.value = freq;
+                    gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+                    gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.14 + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start(now + idx * 0.14);
+                    osc.stop(now + idx * 0.14 + 0.3);
+                });
+            } catch (e) {}
+        }
+
+        function showLiveAlert(item) {
+            const box = document.getElementById('liveAlertBanner');
+            box.className = 'live-alert ' + (item.level || 'info');
+            document.getElementById('liveAlertTitle').textContent = item.title;
+            document.getElementById('liveAlertMsg').textContent = item.message + ' (' + item.timestamp + ')';
+            box.style.display = 'flex';
+        }
+
+        function dismissLiveAlert() {
+            document.getElementById('liveAlertBanner').style.display = 'none';
+        }
+
+        function registerServiceWorker() {
+            if (window.isSecureContext && 'serviceWorker' in navigator) {
+                navigator.serviceWorker.register('/sw.js').catch(() => {});
+            }
+        }
+
+        async function showOsNotification(title, body) {
+            if (!window.isSecureContext || !('Notification' in window) || Notification.permission !== 'granted') return;
+            try {
+                if ('serviceWorker' in navigator) {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    if (reg && typeof reg.showNotification === 'function') {
+                        await reg.showNotification(title, { body });
+                        return;
+                    }
+                }
+                new Notification(title, { body });
+            } catch (e) {}
+        }
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.classList.add('show');
+            setTimeout(() => t.classList.remove('show'), 2800);
+        }
+
+        function switchTab(tabId, btn) {
+            document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('tab-' + tabId).classList.add('active');
+            btn.classList.add('active');
+        }
+
+        async function callApi(url, method = 'GET') {
+            try {
+                const res = await fetch(url, { method });
+                const data = await res.json();
+                showToast(data.message || data.error || 'Updated');
+                refreshStatus();
+            } catch (err) {
+                showToast('Error: ' + err.message);
+            }
+        }
+
+        function updateBrowserPermLabel() {
+            const el = document.getElementById('browserPermStatus');
+            const btn = document.getElementById('notifPermBtn');
+            if (!window.isSecureContext) {
+                el.innerHTML = '<span style="color:var(--amber);">Opened over LAN HTTP — mobile browsers block OS Web Push without HTTPS. Live in-page alerts &amp; chime still work here; use ntfy Mobile Push below for lock-screen alerts.</span>';
+                if (btn) btn.style.display = 'none';
+                return;
+            }
+            if (!('Notification' in window)) {
+                el.textContent = 'Web Notifications API is not supported by this browser.';
+                if (btn) btn.style.display = 'none';
+                return;
+            }
+            if (btn) btn.style.display = 'inline-flex';
+            el.textContent = 'Browser permission: ' + Notification.permission;
+        }
+
+        async function requestBrowserNotifPerm() {
+            if (!window.isSecureContext || !('Notification' in window)) {
+                showToast('Mobile browsers require HTTPS for OS browser push — use ntfy below');
+                return;
+            }
+            try {
+                const perm = await Notification.requestPermission();
+                updateBrowserPermLabel();
+                if (perm === 'granted') {
+                    await showOsNotification('Athan Caster', 'Browser notifications enabled!');
+                } else {
+                    showToast('Permission: ' + perm);
+                }
+            } catch (e) {
+                showToast('Notification permission error: ' + e.message);
+            }
+        }
+
+        function maybeFireBrowserNotifs(notifications, latestId) {
+            if (lastSeenNotifId === null) {
+                lastSeenNotifId = Number.isFinite(latestId) ? latestId : (notifications?.length ? notifications[notifications.length - 1].id : 0);
+                return;
+            }
+            if (!notifications || !notifications.length) return;
+
+            const masterOn = currentConfig ? (currentConfig.notifications?.enabled !== false) : true;
+            const browserOn = currentConfig ? (currentConfig.notifications?.channels?.browser !== false) : true;
+            const soundOn = currentConfig ? (currentConfig.notifications?.channels?.sound !== false) : true;
+
+            for (const item of notifications) {
+                if (item.id > lastSeenNotifId) {
+                    lastSeenNotifId = item.id;
+                    if (masterOn && browserOn) {
+                        showLiveAlert(item);
+                        if (soundOn) playAlertChime();
+                        if (navigator.vibrate) navigator.vibrate([140, 70, 140]);
+                        showOsNotification(item.title, item.message);
+                    }
+                }
+            }
+        }
+
+        function getNtfyTopicFromUrl(url) {
+            const m = String(url || '').trim().match(/^https?:\/\/ntfy\.sh\/([A-Za-z0-9_-]+)/i);
+            return m ? m[1] : '';
+        }
+
+        function updateNtfyHelper() {
+            const fmt = document.getElementById('notif_webhook_format').value;
+            const url = document.getElementById('notif_webhook_url').value.trim();
+            const topic = fmt === 'ntfy' ? getNtfyTopicFromUrl(url) : '';
+            const box = document.getElementById('ntfyHelperBox');
+            const copyBtn = document.getElementById('copyNtfyBtn');
+            if (topic) {
+                copyBtn.style.display = 'inline-flex';
+                box.style.display = 'block';
+                box.innerHTML = `<b>Phone Setup (Android / iPhone):</b><br>
+                    1. Install the free <b>ntfy</b> app from Google Play or the App Store.<br>
+                    2. Tap <b>+</b> and subscribe to topic: <code>${escapeHtml(topic)}</code><br>
+                    3. Click <b>Save Notification Settings</b> below, then <b>Send Test Notification</b>.`;
+            } else {
+                copyBtn.style.display = 'none';
+                box.style.display = 'none';
+            }
+        }
+
+        function generateNtfyTopic() {
+            const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+            let suffix = '';
+            for (let i = 0; i < 10; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+            const topic = 'athan-' + suffix;
+            document.getElementById('notif_webhook_format').value = 'ntfy';
+            document.getElementById('notif_webhook_url').value = 'https://ntfy.sh/' + topic;
+            document.getElementById('notif_ch_webhook').checked = true;
+            updateNtfyHelper();
+            showToast('Generated ntfy topic — click Save Notification Settings!');
+        }
+
+        async function copyNtfyTopic() {
+            const topic = getNtfyTopicFromUrl(document.getElementById('notif_webhook_url').value);
+            if (!topic) return;
+            try {
+                await navigator.clipboard.writeText(topic);
+                showToast('Copied topic: ' + topic);
+            } catch (e) {
+                showToast('Topic: ' + topic);
+            }
+        }
+
+        async function serviceControl(action) {
+            const label = action === 'restart' ? 'restart' : 'shut down';
+            if (!confirm(`Are you sure you want to ${label} Athan Caster?`)) return;
+
+            try {
+                const res = await fetch('/api/service?action=' + encodeURIComponent(action), { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showToast('Error: ' + (data.error || 'Action failed'));
+                    return;
+                }
+
+                if (statusTimer) {
+                    clearInterval(statusTimer);
+                    statusTimer = null;
+                }
+
+                const badge = document.getElementById('statusBadge');
+                if (action === 'shutdown') {
+                    badge.className = 'status-badge badge-stopped';
+                    badge.textContent = '● Service Stopped';
+                    document.getElementById('shutdownBanner').style.display = 'block';
+                    showToast('Service shut down cleanly');
+                    return;
+                }
+
+                badge.className = 'status-badge badge-dnd';
+                badge.textContent = '↻ Restarting Service...';
+                document.getElementById('restartBanner').style.display = 'none';
+                showToast('Restarting Athan Caster... waiting to reconnect');
+
+                const targetPort = data.port || window.location.port || 8089;
+                const targetOrigin = `${window.location.protocol}//${window.location.hostname}:${targetPort}`;
+
+                setTimeout(async () => {
+                    for (let attempt = 0; attempt < 15; attempt++) {
+                        try {
+                            const probe = await fetch(targetOrigin + '/api/status', { cache: 'no-store' });
+                            if (probe.ok) {
+                                if (String(window.location.port) !== String(targetPort)) {
+                                    window.location.href = targetOrigin + '/';
+                                } else {
+                                    window.location.reload();
+                                }
+                                return;
+                            }
+                        } catch (e) {}
+                        await new Promise(r => setTimeout(r, 1200));
+                    }
+                    showToast('Restart taking longer than expected — refresh manually');
+                }, 1000);
+            } catch (err) {
+                showToast('Service control error: ' + err.message);
+            }
+        }
+
+        function renderNotifications(notifications) {
+            const feed = document.getElementById('notificationFeed');
+            if (!notifications || !notifications.length) {
+                feed.innerHTML = '<div class="subnote" style="margin:0;">No notifications yet.</div>';
+                return;
+            }
+            const items = [...notifications].reverse();
+            feed.innerHTML = items.map(n => `
+                <div class="notif-item ${escapeHtml(n.level || 'info')}">
+                    <div class="notif-head">
+                        <span>${escapeHtml(n.title)}</span>
+                        <span class="notif-time">${escapeHtml(n.timestamp)}</span>
+                    </div>
+                    <div>${escapeHtml(n.message)}</div>
+                </div>
+            `).join('');
+        }
+
+        async function clearNotifications() {
+            await callApi('/api/notifications/clear', 'POST');
+        }
+
+        async function refreshStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+
+                const b = document.getElementById('statusBadge');
+                if (data.dnd.dnd_active) {
+                    b.className = 'status-badge badge-dnd';
+                    b.textContent = '⏸ ' + data.dnd.dnd_reason;
+                } else {
+                    b.className = 'status-badge badge-active';
+                    const tvState = data.tv_power_state === 'on' ? 'ON' : (data.tv_power_state === 'standby' ? 'Standby' : (data.tv_online ? 'ON' : 'Standby/Offline'));
+                    b.textContent = '● Active (TV: ' + tvState + ')';
+                }
+
+                document.getElementById('sourceBadge').textContent = 'Source: ' + (data.active_source_label || '');
+                document.getElementById('mediaBadge').textContent = 'Media: ' + (data.active_media || '');
+
+                const list = document.getElementById('prayerList');
+                list.innerHTML = (data.prayers || []).map(p => {
+                    let tag = '<span class="tag-upcoming">Upcoming</span>';
+                    if (p.is_next) tag = '<span class="tag-next">NEXT</span>';
+                    else if (p.passed) tag = '<span class="tag-passed">Passed</span>';
+                    const off = p.offset ? `<span class="meta-pill">${p.offset > 0 ? '+' : ''}${p.offset}m</span>` : '';
+                    return `
+                        <div class="prayer-row">
+                            <div>
+                                <span class="prayer-name">${escapeHtml(p.name)}</span>
+                                <span class="meta-pill">Vol: ${p.volume}</span>
+                                ${off}
+                            </div>
+                            <div style="display:flex; align-items:center; gap:10px;">
+                                <span class="prayer-time">${escapeHtml(p.time)}</span>
+                                ${tag}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                renderNotifications(data.notifications);
+                maybeFireBrowserNotifs(data.notifications, data.latest_notification_id);
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function populateSelect(id, options, selectedVal) {
+            const sel = document.getElementById(id);
+            sel.innerHTML = options.map(o =>
+                `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`
+            ).join('');
+            sel.value = String(selectedVal);
+        }
+
+        function updatePrayerSourceFields() {
+            const src = document.getElementById('cfg_prayer_source').value;
+            document.getElementById('adhanpyMethodWrap').style.display = src === 'adhanpy' ? 'block' : 'none';
+            document.getElementById('aladhanMethodWrap').style.display = (src === 'aladhan' || src === 'aladhan_city') ? 'block' : 'none';
+            document.getElementById('cityCountryWrap').style.display = src === 'aladhan_city' ? 'grid' : 'none';
+            document.getElementById('coordsWrap').style.display = (src === 'adhanpy' || src === 'aladhan') ? 'block' : 'none';
+            document.getElementById('manualTimesWrap').style.display = src === 'manual' ? 'block' : 'none';
+            document.getElementById('madhabWrap').style.display = src === 'manual' ? 'none' : 'block';
+        }
+
+        function onMediaSelectChange() {
+            const val = document.getElementById('cfg_media_select').value;
+            if (val) document.getElementById('cfg_media_filename').value = val;
+        }
+
+        async function loadConfig() {
+            try {
+                const res = await fetch('/api/config');
+                const data = await res.json();
+                currentConfig = data.config;
+                const meta = data.meta;
+
+                populateSelect('cfg_calculation_method', meta.adhanpy_methods, currentConfig.calculation_method);
+                populateSelect('cfg_aladhan_method', meta.aladhan_methods, currentConfig.aladhan_method);
+                populateSelect('cfg_madhab', meta.madhabs, currentConfig.madhab);
+
+                const mediaOpts = [{ id: '', label: '-- Custom filename --' }].concat(
+                    (meta.available_media_files || []).map(f => ({ id: f, label: f }))
+                );
+                populateSelect('cfg_media_select', mediaOpts,
+                    (meta.available_media_files || []).includes(currentConfig.media_filename) ? currentConfig.media_filename : ''
+                );
+
+                // TV & Power
+                document.getElementById('cfg_tv_ip').value = currentConfig.tv_ip;
+                document.getElementById('lookupIpInput').value = currentConfig.tv_ip;
+                document.getElementById('cfg_tv_mac').value = currentConfig.tv_mac;
+                document.getElementById('cfg_wake_on_lan').checked = currentConfig.wake_on_lan;
+                document.getElementById('cfg_turn_off_if_woken').checked = currentConfig.turn_off_if_woken;
+                document.getElementById('cfg_auto_resume_playback').checked = currentConfig.auto_resume_playback;
+                document.getElementById('cfg_wake_timeout_sec').value = currentConfig.wake_timeout_sec;
+                document.getElementById('cfg_max_athan_duration_sec').value = currentConfig.max_athan_duration_sec;
+                document.getElementById('cfg_fallback_hdmi_key').value = currentConfig.fallback_hdmi_key || '';
+
+                // Prayer Times
+                document.getElementById('cfg_prayer_source').value = currentConfig.prayer_source;
+                document.getElementById('cfg_aladhan_city').value = currentConfig.aladhan_city;
+                document.getElementById('cfg_aladhan_country').value = currentConfig.aladhan_country;
+                document.getElementById('cfg_latitude').value = currentConfig.latitude;
+                document.getElementById('cfg_longitude').value = currentConfig.longitude;
+                document.getElementById('cfg_timezone').value = currentConfig.timezone;
+
+                for (const p of PRAYERS) {
+                    document.getElementById('manual_' + p).value = currentConfig.manual_times[p] || '05:00';
+                    document.getElementById('offset_' + p).value = currentConfig.prayer_offsets_min[p] ?? 0;
+                    document.getElementById('vol_' + p).value = currentConfig.athan_volumes[p] ?? 6;
+                }
+                updatePrayerSourceFields();
+
+                // Audio & Media
+                document.getElementById('cfg_media_filename').value = currentConfig.media_filename;
+                document.getElementById('cfg_http_port').value = currentConfig.http_port;
+                document.getElementById('cfg_athan_default_volume').value = currentConfig.athan_default_volume;
+                document.getElementById('cfg_restore_volume').checked = currentConfig.restore_volume;
+                document.getElementById('cfg_restore_mute').checked = currentConfig.restore_mute;
+
+                // Notifications
+                const n = currentConfig.notifications;
+                document.getElementById('notif_enabled').checked = n.enabled;
+                document.getElementById('notif_ch_windows').checked = n.channels.windows;
+                document.getElementById('notif_ch_browser').checked = n.channels.browser;
+                document.getElementById('notif_ch_sound').checked = n.channels.sound !== false;
+                document.getElementById('notif_ch_webhook').checked = n.channels.webhook;
+                document.getElementById('notif_webhook_format').value = n.webhook_format;
+                document.getElementById('notif_webhook_url').value = n.webhook_url || '';
+                document.getElementById('notif_pre_prayer_minutes').value = n.pre_prayer_minutes;
+                updateNtfyHelper();
+
+                for (const evKey of Object.keys(n.events)) {
+                    const el = document.getElementById('notif_ev_' + evKey);
+                    if (el) el.checked = n.events[evKey];
+                }
+                for (const p of PRAYERS) {
+                    document.getElementById('notif_pr_' + p).checked = n.prayers[p];
+                }
+            } catch (e) {
+                showToast('Failed to load config: ' + e.message);
+            }
+        }
+
+        function collectConfigFromForm() {
+            const manual_times = {};
+            const prayer_offsets_min = {};
+            const athan_volumes = {};
+            const notif_prayers = {};
+
+            for (const p of PRAYERS) {
+                manual_times[p] = document.getElementById('manual_' + p).value;
+                prayer_offsets_min[p] = parseInt(document.getElementById('offset_' + p).value || '0', 10);
+                athan_volumes[p] = parseInt(document.getElementById('vol_' + p).value || '6', 10);
+                notif_prayers[p] = document.getElementById('notif_pr_' + p).checked;
+            }
+
+            return {
+                tv_ip: document.getElementById('cfg_tv_ip').value.trim(),
+                tv_mac: document.getElementById('cfg_tv_mac').value.trim(),
+                wake_on_lan: document.getElementById('cfg_wake_on_lan').checked,
+                turn_off_if_woken: document.getElementById('cfg_turn_off_if_woken').checked,
+                auto_resume_playback: document.getElementById('cfg_auto_resume_playback').checked,
+                wake_timeout_sec: parseInt(document.getElementById('cfg_wake_timeout_sec').value, 10),
+                max_athan_duration_sec: parseInt(document.getElementById('cfg_max_athan_duration_sec').value, 10),
+                fallback_hdmi_key: document.getElementById('cfg_fallback_hdmi_key').value.trim(),
+
+                prayer_source: document.getElementById('cfg_prayer_source').value,
+                calculation_method: document.getElementById('cfg_calculation_method').value,
+                madhab: document.getElementById('cfg_madhab').value,
+                aladhan_method: parseInt(document.getElementById('cfg_aladhan_method').value, 10),
+                aladhan_city: document.getElementById('cfg_aladhan_city').value.trim(),
+                aladhan_country: document.getElementById('cfg_aladhan_country').value.trim(),
+                latitude: parseFloat(document.getElementById('cfg_latitude').value),
+                longitude: parseFloat(document.getElementById('cfg_longitude').value),
+                timezone: document.getElementById('cfg_timezone').value.trim(),
+                manual_times,
+                prayer_offsets_min,
+
+                media_filename: document.getElementById('cfg_media_filename').value.trim(),
+                http_port: parseInt(document.getElementById('cfg_http_port').value, 10),
+                athan_default_volume: parseInt(document.getElementById('cfg_athan_default_volume').value, 10),
+                athan_volumes,
+                restore_volume: document.getElementById('cfg_restore_volume').checked,
+                restore_mute: document.getElementById('cfg_restore_mute').checked,
+
+                notifications: {
+                    enabled: document.getElementById('notif_enabled').checked,
+                    channels: {
+                        windows: document.getElementById('notif_ch_windows').checked,
+                        browser: document.getElementById('notif_ch_browser').checked,
+                        sound: document.getElementById('notif_ch_sound').checked,
+                        webhook: document.getElementById('notif_ch_webhook').checked,
+                    },
+                    webhook_format: document.getElementById('notif_webhook_format').value,
+                    webhook_url: document.getElementById('notif_webhook_url').value.trim(),
+                    pre_prayer_minutes: parseInt(document.getElementById('notif_pre_prayer_minutes').value || '0', 10),
+                    events: {
+                        pre_prayer_reminder: document.getElementById('notif_ev_pre_prayer_reminder').checked,
+                        athan_started: document.getElementById('notif_ev_athan_started').checked,
+                        athan_finished: document.getElementById('notif_ev_athan_finished').checked,
+                        athan_skipped_dnd: document.getElementById('notif_ev_athan_skipped_dnd').checked,
+                        tv_woke_up: document.getElementById('notif_ev_tv_woke_up').checked,
+                        errors: document.getElementById('notif_ev_errors').checked,
+                    },
+                    prayers: notif_prayers,
+                },
+            };
+        }
+
+        async function saveConfig() {
+            try {
+                const payload = collectConfigFromForm();
+                const res = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showToast('Error: ' + (data.error || 'Could not save'));
+                    return;
+                }
+                currentConfig = data.config;
+                if (data.restart_required) {
+                    document.getElementById('restartBanner').style.display = 'flex';
+                }
+                showToast(data.message || 'Settings saved!');
+                refreshStatus();
+            } catch (e) {
+                showToast('Save failed: ' + e.message);
+            }
+        }
+
+        async function previewPrayers() {
+            const box = document.getElementById('previewBox');
+            box.innerHTML = '<div class="subnote">Calculating preview...</div>';
+            try {
+                const payload = collectConfigFromForm();
+                const res = await fetch('/api/prayers/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    box.innerHTML = `<div class="subnote" style="color:var(--red);">${escapeHtml(data.error)}</div>`;
+                    return;
+                }
+                const rows = data.prayers.map(p =>
+                    `<span class="meta-pill">${escapeHtml(p.name)}: <b>${escapeHtml(p.time)}</b></span>`
+                ).join(' ');
+                box.innerHTML = `
+                    <div class="tv-result" style="flex-direction:column; align-items:flex-start;">
+                        <div style="font-size:0.82rem; color:var(--primary); font-weight:600;">Preview (${escapeHtml(data.source_label)}):</div>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">${rows}</div>
+                    </div>
+                `;
+            } catch (e) {
+                box.innerHTML = `<div class="subnote" style="color:var(--red);">${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        function useBrowserLocation() {
+            if (!navigator.geolocation) {
+                showToast('Geolocation not available in this browser');
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(
+                pos => {
+                    document.getElementById('cfg_latitude').value = pos.coords.latitude.toFixed(4);
+                    document.getElementById('cfg_longitude').value = pos.coords.longitude.toFixed(4);
+                    showToast('Coordinates updated from browser GPS');
+                },
+                err => showToast('Location error: ' + err.message)
+            );
+        }
+
+        function renderDiscoveredTv(dev) {
+            const currentIp = document.getElementById('cfg_tv_ip').value.trim();
+            const isSelected = dev.ip === currentIp;
+            const infoParts = [
+                `IP: ${dev.ip}`,
+                `MAC: ${dev.mac || 'unavailable'}`,
+                dev.network_type ? `Net: ${dev.network_type}` : '',
+                dev.power_state ? `Power: ${dev.power_state}` : '',
+            ].filter(Boolean).join(' · ');
+
+            const note = dev.error ? `<div style="color:var(--amber); font-size:0.78rem; margin-top:4px;">${escapeHtml(dev.error)}</div>` : '';
+            const safeIp = escapeHtml(dev.ip);
+            const safeMac = escapeHtml(dev.mac || '');
+
+            return `
+                <div class="tv-result ${isSelected ? 'selected' : ''}">
+                    <div>
+                        <div style="font-weight:600;">${escapeHtml(dev.name || 'Device at ' + dev.ip)} ${dev.model ? `<span class="meta-pill">${escapeHtml(dev.model)}</span>` : ''}</div>
+                        <div class="tv-meta">${escapeHtml(infoParts)}</div>
+                        ${note}
+                    </div>
+                    <button class="btn-emerald btn-sm" onclick="applyTvDetails('${safeIp}', '${safeMac}')">Use This TV</button>
+                </div>
+            `;
+        }
+
+        function applyTvDetails(ip, mac) {
+            document.getElementById('cfg_tv_ip').value = ip;
+            document.getElementById('lookupIpInput').value = ip;
+            if (mac) document.getElementById('cfg_tv_mac').value = mac;
+            showToast('Filled TV details — click Save TV & Power Settings to apply');
+        }
+
+        async function scanTvs() {
+            const btn = document.getElementById('scanTvBtn');
+            const out = document.getElementById('tvDiscoveryResults');
+            btn.disabled = true;
+            btn.textContent = 'Scanning...';
+            out.innerHTML = '<div class="subnote" style="margin-top:8px;">Scanning local network (UPnP + ARP + Samsung REST)...</div>';
+            try {
+                const res = await fetch('/api/tv/discover');
+                const data = await res.json();
+                if (!data.devices || !data.devices.length) {
+                    out.innerHTML = '<div class="subnote" style="margin-top:8px;">No Samsung TVs responded. Ensure TV is ON or try Lookup by IP.</div>';
+                    return;
+                }
+                out.innerHTML = data.devices.map(renderDiscoveredTv).join('');
+            } catch (e) {
+                out.innerHTML = `<div class="subnote" style="color:var(--red);">Scan failed: ${escapeHtml(e.message)}</div>`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '📡 Scan Network';
+            }
+        }
+
+        async function lookupTv() {
+            const ip = document.getElementById('lookupIpInput').value.trim();
+            const out = document.getElementById('tvDiscoveryResults');
+            if (!ip) {
+                showToast('Enter an IP address first');
+                return;
+            }
+            out.innerHTML = '<div class="subnote" style="margin-top:8px;">Probing ' + escapeHtml(ip) + '...</div>';
+            try {
+                const res = await fetch('/api/tv/lookup?ip=' + encodeURIComponent(ip));
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    out.innerHTML = `<div class="subnote" style="color:var(--red);">${escapeHtml(data.error || 'Lookup failed')}</div>`;
+                    return;
+                }
+                out.innerHTML = renderDiscoveredTv(data.device);
+            } catch (e) {
+                out.innerHTML = `<div class="subnote" style="color:var(--red);">${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        registerServiceWorker();
+        updateBrowserPermLabel();
+        document.getElementById('notif_webhook_url').addEventListener('input', updateNtfyHelper);
+        document.getElementById('notif_webhook_format').addEventListener('change', updateNtfyHelper);
+        loadConfig().then(refreshStatus);
+        statusTimer = setInterval(refreshStatus, 4000);
+    </script>
+</body>
+</html>
