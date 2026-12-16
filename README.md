@@ -91,6 +91,15 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
      ```
 4. **Recommended: Reserve Static LAN IPs (DHCP Reservation)**:
    In your router settings, assign a fixed LAN IP (DHCP reservation) to your Samsung TV—and optionally your host PC—so IP changes after a router reboot don't break casting, Wake-on-LAN, or saved phone bookmarks.
+   * Not sure where DHCP Reservation is on your router? Look up your router brand and model on **[PortForward.com](https://portforward.com)** or **[SetupRouter.com](https://setuprouter.com)** for step-by-step guides (use DHCP Reservation only—do **not** forward port `8089` to the internet).
+
+---
+
+## Running on Other Devices (Windows, Raspberry Pi / Linux, macOS, Docker)
+
+Athan Caster runs on Windows, Raspberry Pi / Linux (`systemd`), macOS (`launchd`), and Linux/NAS Docker containers (`network_mode: host`).
+
+See **[docs/SETUP_GUIDES.md](docs/SETUP_GUIDES.md)** for full step-by-step guides for every platform and router configuration tips.
 
 ---
 
@@ -158,6 +167,12 @@ This project relies on the following open-source libraries and optional services
 * [pystray](https://github.com/moses-palmer/pystray) (LGPL-3.0) & [Pillow](https://python-pillow.org/) (MIT-CMU) — System tray icon & notifications
 * [schedule](https://github.com/dbader/schedule) (MIT) & [requests](https://requests.readthedocs.io/) (Apache-2.0)
 * Optional external APIs: [AlAdhan Prayer Times API](https://aladhan.com/prayer-times-api) and [ntfy.sh](https://ntfy.sh/)
+
+---
+
+## Contributing
+
+Contributions, bug reports, TV model compatibility reports, and pull requests are welcome! See **[CONTRIBUTING.md](CONTRIBUTING.md)** for development setup and guidelines.
 
 ---
 

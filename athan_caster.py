@@ -831,35 +831,56 @@ def get_tv_upnp_services():
 
 
 # ================= TV DISCOVERY & IP LOOKUP =================
-def get_arp_table(target_ip: str | None = None) -> dict[str, str]:
-    """Reads the local OS ARP table and returns {ip: normalized_mac}."""
+def _parse_arp_lines(lines: list[str]) -> dict[str, str]:
+    """Parses IPv4 + MAC entries from Windows/macOS/Linux arp, ip neigh, or /proc/net/arp output."""
     arp_map: dict[str, str] = {}
-    cmd = ["arp", "-a"]
-    if target_ip:
-        cmd.append(target_ip)
-    try:
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=4,
-            creationflags=flags,
+    for line in lines:
+        m = re.search(
+            r"(\d{1,3}(?:\.\d{1,3}){3}).*?(?:^|[\s(])([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})(?:\s|$)",
+            line,
         )
-        for line in proc.stdout.splitlines():
-            m = re.search(
-                r"(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})",
-                line,
-            )
-            if not m:
-                continue
-            ip = m.group(1)
-            mac = m.group(2).replace("-", ":").lower()
-            if mac == "ff:ff:ff:ff:ff:ff" or mac.startswith("01:00:5e:"):
-                continue
-            arp_map[ip] = mac
-    except Exception as e:
-        logger.debug(f"ARP lookup notice: {e}")
+        if not m:
+            continue
+        ip = m.group(1)
+        octets = re.split(r"[:-]", m.group(2))
+        if len(octets) != 6:
+            continue
+        mac = ":".join(f"{int(o, 16):02x}" for o in octets)
+        if mac in ("ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00") or mac.startswith("01:00:5e:"):
+            continue
+        arp_map[ip] = mac
+    return arp_map
+
+
+def get_arp_table(target_ip: str | None = None) -> dict[str, str]:
+    """Reads the local OS ARP/neighbor table across Windows, macOS, and Linux."""
+    arp_map: dict[str, str] = {}
+    run_kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 4}
+    if os.name == "nt":
+        run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    commands = [["arp", "-a", target_ip]] if target_ip else [["arp", "-a"]]
+    if os.name != "nt":
+        commands.append(["ip", "neigh", "show", target_ip] if target_ip else ["ip", "neigh", "show"])
+
+    for cmd in commands:
+        try:
+            proc = subprocess.run(cmd, **run_kwargs)
+            parsed = _parse_arp_lines(proc.stdout.splitlines())
+            arp_map.update(parsed)
+            if target_ip and target_ip in arp_map:
+                return arp_map
+        except Exception as e:
+            logger.debug(f"ARP lookup notice ({cmd[0]}): {e}")
+
+    # Linux fallback: /proc/net/arp
+    if os.name != "nt" and os.path.exists("/proc/net/arp"):
+        try:
+            with open("/proc/net/arp", "r", encoding="utf-8") as f:
+                arp_map.update(_parse_arp_lines(f.readlines()))
+        except OSError:
+            pass
+
     return arp_map
 
 
