@@ -3,6 +3,12 @@ config.json
 config.json.tmp
 tv_token.txt
 .env
+caddy.env
+Caddyfile
+caddy.exe
+*.pem
+*.key
+*.crt
 
 # Logs
 *.log

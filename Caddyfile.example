@@ -1,0 +1,17 @@
+# Example Caddyfile for local-only HTTPS with DuckDNS + automatic Let's Encrypt SSL
+# 1. Copy this file to "Caddyfile" (gitignored) and replace the domain & LAN IP below.
+# 2. Point your DuckDNS domain to your PC's local LAN IP (e.g. 192.168.1.100).
+# 3. Put DUCKDNS_TOKEN=your-token in "caddy.env" (gitignored).
+# 4. Download Caddy with the github.com/caddy-dns/duckdns plugin as "caddy.exe".
+#
+# Note: Samsung TV DLNA streaming stays on plain HTTP (port 8089), while phones/browsers
+# access the dashboard over trusted HTTPS on port 443 (no port number needed).
+
+your-subdomain.duckdns.org {
+	bind 192.168.1.100 127.0.0.1
+	tls {
+		dns duckdns {$DUCKDNS_TOKEN}
+		resolvers 1.1.1.1 8.8.8.8
+	}
+	reverse_proxy 127.0.0.1:8089
+}

@@ -6,6 +6,7 @@ Athan Caster is a lightweight Python service that can run on almost any always-o
 * [Raspberry Pi & Linux (Ubuntu / Debian / Mini-PC)](#raspberry-pi--linux-ubuntu--debian--mini-pc)
 * [macOS (Mac mini / MacBook)](#macos-mac-mini--macbook)
 * [Docker / NAS (Synology, TrueNAS, Unraid, Home Server)](#docker--nas-synology-truenas-unraid-home-server)
+* [Local-Only Trusted HTTPS (DuckDNS + Caddy)](#local-only-trusted-https-duckdns--caddy)
 * [Router Static IP / DHCP Reservation Guide](#router-static-ip--dhcp-reservation-guide)
 
 ---
@@ -175,6 +176,46 @@ cp config.example.json config.json
 touch tv_token.txt
 docker compose up -d
 ```
+
+---
+
+## Local-Only Trusted HTTPS (DuckDNS + Caddy)
+
+Want a clean `https://your-name.duckdns.org` URL with a real, auto-renewing Let's Encrypt padlock that works automatically on **every phone and PC on your home Wi-Fi** (enabling native Browser Push Notifications and GPS location without installing any custom CA certificates)?
+
+> **Important**: Keep Athan Caster's HTTP port (`8089`) running for the Samsung TV DLNA stream—Samsung TVs expect plain HTTP for DLNA audio/video. Caddy sits in front of the dashboard on port `443` and proxies to `127.0.0.1:8089`.
+
+### 1. Create a Free DuckDNS Subdomain Pointing to Your LAN IP
+1. Sign in at [duckdns.org](https://www.duckdns.org/) and create a subdomain (e.g., `my-athan.duckdns.org`).
+2. Change its IP to your host PC's **private LAN IP** (e.g., `192.168.1.100`) and click **update ip**.
+   *(Because `192.168.x.x` is a private LAN IP, devices outside your home Wi-Fi cannot connect to it—no router ports need to be opened.)*
+
+### 2. Download Caddy with the DuckDNS Plugin
+Download the official Caddy binary built with `github.com/caddy-dns/duckdns` into the project folder as `caddy.exe` (Windows) or `caddy` (Linux/macOS):
+* **Windows (PowerShell)**:
+  ```powershell
+  Invoke-WebRequest -Uri "https://caddyserver.com/api/download?os=windows&arch=amd64&p=github.com/caddy-dns/duckdns" -OutFile "caddy.exe"
+  ```
+
+### 3. Configure `Caddyfile` and `caddy.env`
+1. Copy `Caddyfile.example` to `Caddyfile` and set your domain and local LAN IP (`bind 192.168.1.100 127.0.0.1`).
+2. Create `caddy.env` containing your DuckDNS token:
+   ```env
+   DUCKDNS_TOKEN=your-duckdns-token-here
+   ```
+   *(Both `Caddyfile` and `caddy.env` are excluded in `.gitignore`.)*
+
+### 4. Allow Port `443` (and `80`) on Your Private Network Firewall
+On Windows (Administrator PowerShell):
+```powershell
+New-NetFirewallRule -DisplayName "Athan Caster HTTPS (TCP 443, 80)" -Direction Inbound -Protocol TCP -LocalPort 80,443 -Profile Private -Action Allow
+```
+
+### 5. Run Caddy
+* **Console**: Double-click `start_https_proxy.bat` (or run `caddy.exe run --config Caddyfile --envfile caddy.env`).
+* **Silent Background**: Double-click `run_silent.vbs`—when `caddy.exe`, `Caddyfile`, and `caddy.env` are present, it starts both Athan Caster and Caddy silently in the background.
+
+Caddy automatically obtains and renews your Let's Encrypt certificate via DNS-01 challenge. Once issued (~15–30 seconds on first launch), open **`https://your-name.duckdns.org`** from any device on your Wi-Fi!
 
 ---
 

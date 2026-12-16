@@ -1046,15 +1046,18 @@
                 document.getElementById('restartBanner').style.display = 'none';
                 showToast('Restarting Athan Caster... waiting to reconnect');
 
+                const isHttpsProxy = window.location.protocol === 'https:';
                 const targetPort = data.port || window.location.port || 8089;
-                const targetOrigin = `${window.location.protocol}//${window.location.hostname}:${targetPort}`;
+                const targetOrigin = isHttpsProxy
+                    ? window.location.origin
+                    : `${window.location.protocol}//${window.location.hostname}:${targetPort}`;
 
                 setTimeout(async () => {
                     for (let attempt = 0; attempt < 15; attempt++) {
                         try {
                             const probe = await fetch(targetOrigin + '/api/status', { cache: 'no-store' });
                             if (probe.ok) {
-                                if (String(window.location.port) !== String(targetPort)) {
+                                if (!isHttpsProxy && String(window.location.port) !== String(targetPort)) {
                                     window.location.href = targetOrigin + '/';
                                 } else {
                                     window.location.reload();
