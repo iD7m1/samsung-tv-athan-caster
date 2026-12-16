@@ -48,7 +48,7 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/iDee-z/samsung-tv-athan-caster.git
+   git clone https://github.com/iD7m1/samsung-tv-athan-caster.git
    cd samsung-tv-athan-caster
    ```
 
