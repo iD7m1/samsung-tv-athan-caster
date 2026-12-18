@@ -623,14 +623,26 @@
                 <h3>Media File &amp; Streaming</h3>
                 <div class="grid-2">
                     <div class="field">
-                        <label for="cfg_media_select">Available Media Files</label>
+                        <label for="cfg_media_select">Main Athan File</label>
                         <select id="cfg_media_select" onchange="onMediaSelectChange()">
                             <option value="">-- Custom filename --</option>
                         </select>
                     </div>
                     <div class="field">
-                        <label for="cfg_media_filename">Active Media Filename</label>
+                        <label for="cfg_media_filename">Active Main Filename</label>
                         <input type="text" id="cfg_media_filename" placeholder="athan.mp3">
+                    </div>
+                </div>
+                <div class="grid-2">
+                    <div class="field">
+                        <label for="cfg_fajr_media_select">Fajr Athan File (Optional)</label>
+                        <select id="cfg_fajr_media_select" onchange="onFajrMediaSelectChange()">
+                            <option value="">-- Same as main Athan file --</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cfg_fajr_media_filename">Fajr Filename (blank = use main)</label>
+                        <input type="text" id="cfg_fajr_media_filename" placeholder="Leave blank to use main file">
                     </div>
                 </div>
                 <div class="field">
@@ -1165,6 +1177,11 @@
             if (val) document.getElementById('cfg_media_filename').value = val;
         }
 
+        function onFajrMediaSelectChange() {
+            const val = document.getElementById('cfg_fajr_media_select').value;
+            document.getElementById('cfg_fajr_media_filename').value = val;
+        }
+
         async function loadConfig() {
             try {
                 const res = await fetch('/api/config');
@@ -1181,6 +1198,12 @@
                 );
                 populateSelect('cfg_media_select', mediaOpts,
                     (meta.available_media_files || []).includes(currentConfig.media_filename) ? currentConfig.media_filename : ''
+                );
+                const fajrMediaOpts = [{ id: '', label: '-- Same as main Athan file --' }].concat(
+                    (meta.available_media_files || []).map(f => ({ id: f, label: f }))
+                );
+                populateSelect('cfg_fajr_media_select', fajrMediaOpts,
+                    (meta.available_media_files || []).includes(currentConfig.fajr_media_filename) ? currentConfig.fajr_media_filename : ''
                 );
 
                 // TV & Power
@@ -1211,6 +1234,7 @@
 
                 // Audio & Media
                 document.getElementById('cfg_media_filename').value = currentConfig.media_filename;
+                document.getElementById('cfg_fajr_media_filename').value = currentConfig.fajr_media_filename || '';
                 document.getElementById('cfg_http_port').value = currentConfig.http_port;
                 document.getElementById('cfg_athan_default_volume').value = currentConfig.athan_default_volume;
                 document.getElementById('cfg_restore_volume').checked = currentConfig.restore_volume;
@@ -1276,6 +1300,7 @@
                 prayer_offsets_min,
 
                 media_filename: document.getElementById('cfg_media_filename').value.trim(),
+                fajr_media_filename: document.getElementById('cfg_fajr_media_filename').value.trim(),
                 http_port: parseInt(document.getElementById('cfg_http_port').value, 10),
                 athan_default_volume: parseInt(document.getElementById('cfg_athan_default_volume').value, 10),
                 athan_volumes,

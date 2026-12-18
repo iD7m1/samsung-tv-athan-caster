@@ -89,6 +89,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tv_ip": "192.168.1.100",
     "tv_mac": "",
     "media_filename": "athan.mp3",
+    "fajr_media_filename": "",
     "http_port": 8089,
     "wake_on_lan": True,
     "turn_off_if_woken": True,
@@ -309,6 +310,9 @@ class ConfigManager:
             raise ValueError("Media filename cannot be empty.")
         cfg["media_filename"] = media_name
 
+        fajr_media = os.path.basename(str(cfg.get("fajr_media_filename") or "").strip())
+        cfg["fajr_media_filename"] = fajr_media
+
         cfg["http_port"] = _validate_int_range(cfg.get("http_port"), "HTTP Port", 1024, 65535)
         cfg["wake_on_lan"] = _as_bool(cfg.get("wake_on_lan"))
         cfg["turn_off_if_woken"] = _as_bool(cfg.get("turn_off_if_woken"))
@@ -444,21 +448,52 @@ def list_media_files() -> list[str]:
     return sorted(files, key=str.lower)
 
 
-def resolve_media_file() -> tuple[str, str]:
-    """Finds the configured or available audio/video media file in the script directory."""
-    media_filename = config_manager.get("media_filename", "athan.mp3")
-    primary_path = os.path.join(BASE_DIR, media_filename)
+def _resolve_single_media(filename: str) -> tuple[str, str]:
+    primary_path = os.path.join(BASE_DIR, filename)
     if os.path.exists(primary_path):
-        return media_filename, primary_path
+        return filename, primary_path
 
-    base_name = os.path.splitext(media_filename)[0]
+    base_name = os.path.splitext(filename)[0]
     for ext in MEDIA_EXTENSIONS:
         candidate = f"{base_name}{ext}"
         candidate_path = os.path.join(BASE_DIR, candidate)
         if os.path.exists(candidate_path):
             return candidate, candidate_path
 
-    return media_filename, primary_path
+    return filename, primary_path
+
+
+def resolve_media_file(prayer_name: str | None = None) -> tuple[str, str]:
+    """Finds the configured media file for the given prayer (supports dedicated Fajr Athan)."""
+    if prayer_name == "Fajr":
+        fajr_media = (config_manager.get("fajr_media_filename", "") or "").strip()
+        if fajr_media:
+            resolved_name, resolved_path = _resolve_single_media(fajr_media)
+            if os.path.exists(resolved_path):
+                return resolved_name, resolved_path
+            logger.warning(
+                f"[-] Configured Fajr media '{fajr_media}' not found; falling back to main Athan file."
+            )
+
+    media_filename = config_manager.get("media_filename", "athan.mp3")
+    return _resolve_single_media(media_filename)
+
+
+def get_allowed_media_filenames() -> set[str]:
+    """Returns the set of currently configured/resolved media filenames allowed for DLNA streaming."""
+    allowed: set[str] = set()
+    main_name, _ = resolve_media_file()
+    fajr_name, _ = resolve_media_file("Fajr")
+    for item in (
+        main_name,
+        fajr_name,
+        config_manager.get("media_filename", ""),
+        config_manager.get("fajr_media_filename", ""),
+    ):
+        cleaned = os.path.basename(str(item or "").strip())
+        if cleaned:
+            allowed.add(cleaned)
+    return allowed
 
 
 def get_didl_metadata(media_url: str, filename: str) -> str:
@@ -1403,6 +1438,7 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                 "date": str(now.date()),
                 "active_source_label": _active_source_label,
                 "active_media": active_media,
+                "fajr_media": cfg.get("fajr_media_filename", ""),
                 "prayers": schedule_list,
                 "latest_notification_id": notification_manager.get_latest_id(),
                 "notifications": notification_manager.get_recent(20),
@@ -1466,11 +1502,9 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
             self._handle_action_route(url)
             return
 
-        # 7. Media Streaming (DLNA Byte-Range) — strictly allow only the active media file
+        # 7. Media Streaming (DLNA Byte-Range) — strictly allow only configured active media files
         requested_filename = os.path.basename(urllib.parse.unquote(url.path).strip("/"))
-        active_media_name, _ = resolve_media_file()
-        configured_media = config_manager.get("media_filename", "")
-        if requested_filename != active_media_name and requested_filename != configured_media:
+        if requested_filename not in get_allowed_media_filenames():
             self.send_error(404, "File Not Found")
             return
 
@@ -1479,9 +1513,7 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
     def send_head(self):
         url = urllib.parse.urlparse(self.path)
         requested_filename = os.path.basename(urllib.parse.unquote(url.path).strip("/"))
-        active_media_name, _ = resolve_media_file()
-        configured_media = config_manager.get("media_filename", "")
-        if requested_filename != active_media_name and requested_filename != configured_media:
+        if requested_filename not in get_allowed_media_filenames():
             self.send_error(404, "File Not Found")
             return None
 
@@ -1968,7 +2000,7 @@ def trigger_athan(prayer_name: str = "Prayer"):
             logger.warning(f"[-] RenderingControl mute check failed: {e}")
 
     # 5. Build stream URL and metadata
-    active_media_name, _ = resolve_media_file()
+    active_media_name, _ = resolve_media_file(prayer_name)
     pc_ip = get_local_ip()
     encoded_filename = urllib.parse.quote(active_media_name)
     media_url = f"http://{pc_ip}:{http_port}/{encoded_filename}"

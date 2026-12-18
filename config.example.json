@@ -2,6 +2,7 @@
   "tv_ip": "192.168.1.100",
   "tv_mac": "AA:BB:CC:DD:EE:FF",
   "media_filename": "athan.mp3",
+  "fajr_media_filename": "",
   "http_port": 8089,
   "wake_on_lan": true,
   "turn_off_if_woken": true,
