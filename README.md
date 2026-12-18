@@ -6,19 +6,22 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
 
 ## Features
 
-* **Audio & Video DLNA Casting**: Built-in HTTP 206 Byte-Range DLNA server supporting `.mp3`, `.mp4`, `.m4a`, `.wav`, and `.aac`.
+* **Audio & Video DLNA Casting + Separate Fajr Athan**: Built-in HTTP 206 Byte-Range DLNA server supporting `.mp3`, `.mp4`, `.m4a`, `.wav`, and `.aac`, with an optional dedicated **Fajr Athan** file (falling back to the main file if unset) and in-browser **media upload & management** from your phone or PC.
+* **Multi-TV Parallel Casting**: Cast Athan to one or multiple Samsung Smart TVs simultaneously (e.g., Living Room + Majlis), with per-TV Wake-on-LAN, standby restore, volume offset (`-30` to `+30`), fallback HDMI key, and per-TV quick test controls.
 * **Smart TV State Restoration**:
   * Pauses currently playing TV content before casting.
   * Changes TV volume & unmutes only **after** Athan playback begins (preventing loud spikes on whatever was playing before).
   * Restores your original volume, mute state, and previous screen/app when finished.
-* **Wake-on-LAN & Standby Handling**: Detects deep and soft standby, wakes the TV via directed broadcast Wake-on-LAN, waits for UPnP services to boot, plays Athan, and puts the TV back to standby afterward (with verification retries).
+* **Wake-on-LAN & Per-Prayer Controls**: Detects deep and soft standby, wakes the TV via directed broadcast Wake-on-LAN, waits for UPnP services to boot, plays Athan, and puts the TV back to standby afterward. Enable/disable casting or Wake-on-LAN **per prayer** (e.g., skip waking the TV at Fajr unless it is already ON).
 * **Multiple Prayer Timing Sources**:
   * **Offline (`adhanpy`)**: 11 calculation authorities (Umm al-Qura, MWL, Egyptian, Karachi, ISNA, Dubai, Kuwait, Qatar, Singapore, Moonsighting Committee, UOIF) + Shafi/Hanafi Madhab.
   * **Online (AlAdhan API)**: 19 calculation authorities by coordinates or by City & Country, with automatic offline fallback.
   * **Manual Fixed Times** + per-prayer minute offsets (`-60` to `+60` min) and live **Preview Times** before saving.
-* **Responsive Web Dashboard (`http://<PC_IP>:8089/`)**:
+* **Responsive Bilingual Web Dashboard (`EN | العربية` with full RTL)**:
+  * **Live Countdown Timer & Hijri Date** (Gregorian + Hijri date in English & Arabic) plus a **Now Playing / ⏹ Stop Athan** banner to stop playback and restore all TVs immediately.
   * Edit all configuration live (persisted to `config.json`).
-  * **One-Click TV Auto-Discovery** (SSDP/UPnP + ARP + Samsung REST API) and IP lookup to autofill IP & MAC.
+  * **One-Click TV Auto-Discovery** (SSDP/UPnP + ARP + Samsung REST API) and IP lookup to set your primary TV or add additional TVs.
+  * **In-App Log Viewer & GitHub Issue Helper**: View recent `athan_caster.log` lines, download the full or **auto-redacted** log file, or open a pre-filled GitHub bug report with system info and scrubbed logs.
   * **Do Not Disturb (DND)**: Pause for 1h/3h, skip only the next prayer, or resume anytime.
   * **Service Control**: Restart or shut down the daemon directly from the web UI or taskbar tray.
 * **Configurable Multi-Channel Notifications**:
@@ -69,9 +72,9 @@ Automatically cast Athan audio or video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.aac`)
    On first run, `config.json` is created automatically. Open the dashboard in your browser at **`http://localhost:8089/`** (or from your phone on the same Wi-Fi at `http://<PC_LAN_IP>:8089/`).
 
 5. **Configure your TV & Prayer Times from the Website**
-   * Go to **TV & Power** → click **📡 Scan Network** (make sure the TV is ON the first time) → click **Use This TV** → **Save TV & Power Settings**.
-   * Go to **Prayer Times** → pick your timing source, method, location, and timezone → **Save Prayer Settings**.
-   * Go to **Audio & Media** → pick your media file from the dropdown and set per-prayer volumes → **Save Audio & Media**.
+   * Go to **TV & Power** → click **📡 Scan Network** (make sure the TV is ON the first time) → click **Set Primary** (or **➕ Add TV** for additional TVs) → **Save TV & Power Settings**.
+   * Go to **Prayer Times** → pick your timing source, method, location, timezone, and per-prayer enable/WoL toggles → **Save Prayer Settings**.
+   * Go to **Audio & Media** → pick or upload your main Athan file (and optional Fajr Athan file) and set per-prayer volumes → **Save Audio & Media**.
 
 ---
 
@@ -151,8 +154,9 @@ python athan_caster.py --volume 8   # Test UPnP volume control
 
 ## Privacy & Security Notes
 
-* `config.json`, `tv_token.txt`, `*.log`, and media files are excluded via `.gitignore` so personal coordinates, TV tokens, MAC addresses, and private webhook URLs are never committed.
-* The built-in HTTP server strictly serves only the dashboard, `/api/*`, `/sw.js`, and the single active media file—sensitive local files (`config.json`, `tv_token.txt`, `.py`, `.log`) return `404`.
+* `config.json`, `tv_token*.txt`, `*.log`, and media files are excluded via `.gitignore` so personal coordinates, TV tokens, MAC addresses, and private webhook URLs are never committed.
+* The built-in HTTP server strictly serves only the dashboard, `/api/*`, `/sw.js`, and the configured active media file(s)—sensitive local files (`config.json`, `tv_token*.txt`, `.py`) return `404`.
+* The **Download Redacted Log** and **Open GitHub Issue** diagnostics buttons automatically scrub private LAN/Tailscale IP addresses, MAC addresses, and webhook URLs before sharing.
 * Because the dashboard is unauthenticated, run Athan Caster only on a trusted private home LAN (do not port-forward port `8089` to the public internet).
 
 ---
