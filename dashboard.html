@@ -717,6 +717,20 @@
             </div>
 
             <div class="card">
+                <h3>Upload &amp; Manage Media Files</h3>
+                <p class="subnote">Upload a new Athan audio or video file (.mp3, .mp4, .m4a, .wav, .aac — up to 150 MB) directly from your phone or PC.</p>
+                <div class="inline-row" style="margin-bottom:10px;">
+                    <div class="field">
+                        <label for="mediaUploadInput">Choose Audio / Video File</label>
+                        <input type="file" id="mediaUploadInput" accept=".mp3,.mp4,.m4a,.wav,.aac" style="padding:7px; background:var(--card-alt); border:1px solid var(--border); border-radius:8px; color:var(--text);">
+                    </div>
+                    <button class="btn-blue" id="uploadMediaBtn" onclick="uploadMediaFile()">📤 Upload File</button>
+                </div>
+                <div id="uploadStatus" class="subnote" style="margin-bottom:8px;"></div>
+                <div id="mediaFileList"></div>
+            </div>
+
+            <div class="card">
                 <h3>TV Volume Profiles</h3>
                 <div class="field">
                     <label for="cfg_athan_default_volume">Default / Test Volume (0–100)</label>
@@ -1295,6 +1309,100 @@
             document.getElementById('cfg_fajr_media_filename').value = val;
         }
 
+        function refreshMediaDropdowns(files) {
+            const mediaList = files || [];
+            const mainVal = document.getElementById('cfg_media_filename').value.trim();
+            const fajrVal = document.getElementById('cfg_fajr_media_filename').value.trim();
+            populateSelect('cfg_media_select', [{ id: '', label: '-- Custom filename --' }].concat(mediaList.map(f => ({ id: f, label: f }))), mediaList.includes(mainVal) ? mainVal : '');
+            populateSelect('cfg_fajr_media_select', [{ id: '', label: '-- Same as main Athan file --' }].concat(mediaList.map(f => ({ id: f, label: f }))), mediaList.includes(fajrVal) ? fajrVal : '');
+
+            const listEl = document.getElementById('mediaFileList');
+            if (!mediaList.length) {
+                listEl.innerHTML = '<div class="subnote" style="margin:0;">No media files found in the folder yet.</div>';
+                return;
+            }
+            listEl.innerHTML = mediaList.map(f => {
+                const sf = escapeHtml(f);
+                const isMain = f === mainVal;
+                const isFajr = f === fajrVal;
+                const badges = (isMain ? '<span class="meta-pill" style="color:var(--primary);">Main</span>' : '') + (isFajr ? '<span class="meta-pill" style="color:#93c5fd;">Fajr</span>' : '');
+                const delBtn = (!isMain && !isFajr) ? `<button class="btn-red btn-sm" onclick="deleteMediaFile('${sf}')">🗑</button>` : '';
+                return `
+                    <div class="prayer-row" style="gap:8px; flex-wrap:wrap;">
+                        <div style="word-break:break-word;"><b>${sf}</b>${badges}</div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button class="btn-slate btn-sm" onclick="pickMediaFile('${sf}', 'main')">Set Main</button>
+                            <button class="btn-slate btn-sm" onclick="pickMediaFile('${sf}', 'fajr')">Set Fajr</button>
+                            ${delBtn}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function pickMediaFile(name, slot) {
+            if (slot === 'fajr') {
+                document.getElementById('cfg_fajr_media_filename').value = name;
+                document.getElementById('cfg_fajr_media_select').value = name;
+            } else {
+                document.getElementById('cfg_media_filename').value = name;
+                document.getElementById('cfg_media_select').value = name;
+            }
+            showToast(`Selected ${name} for ${slot === 'fajr' ? 'Fajr' : 'Main'} — click Save Audio & Media`);
+        }
+
+        async function uploadMediaFile() {
+            const input = document.getElementById('mediaUploadInput');
+            const statusEl = document.getElementById('uploadStatus');
+            const btn = document.getElementById('uploadMediaBtn');
+            const file = input.files?.[0];
+            if (!file) {
+                showToast('Choose an audio or video file first');
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Uploading...';
+            statusEl.textContent = `Uploading ${file.name} (${Math.round(file.size / 1024)} KB)...`;
+            try {
+                const res = await fetch('/api/media/upload?filename=' + encodeURIComponent(file.name), {
+                    method: 'POST',
+                    body: file,
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    statusEl.textContent = 'Error: ' + (data.error || 'Upload failed');
+                    showToast('Upload failed: ' + (data.error || 'Error'));
+                    return;
+                }
+                input.value = '';
+                statusEl.textContent = data.message;
+                showToast(data.message);
+                refreshMediaDropdowns(data.available_media_files);
+            } catch (e) {
+                statusEl.textContent = 'Upload error: ' + e.message;
+                showToast('Upload error: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '📤 Upload File';
+            }
+        }
+
+        async function deleteMediaFile(name) {
+            if (!confirm(`Delete "${name}" from the server folder?`)) return;
+            try {
+                const res = await fetch('/api/media/delete?filename=' + encodeURIComponent(name), { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showToast('Error: ' + (data.error || 'Could not delete'));
+                    return;
+                }
+                showToast(data.message);
+                refreshMediaDropdowns(data.available_media_files);
+            } catch (e) {
+                showToast('Delete error: ' + e.message);
+            }
+        }
+
         async function loadConfig() {
             try {
                 const res = await fetch('/api/config');
@@ -1350,6 +1458,7 @@
                 // Audio & Media
                 document.getElementById('cfg_media_filename').value = currentConfig.media_filename;
                 document.getElementById('cfg_fajr_media_filename').value = currentConfig.fajr_media_filename || '';
+                refreshMediaDropdowns(meta.available_media_files || []);
                 document.getElementById('cfg_http_port').value = currentConfig.http_port;
                 document.getElementById('cfg_athan_default_volume').value = currentConfig.athan_default_volume;
                 document.getElementById('cfg_restore_volume').checked = currentConfig.restore_volume;

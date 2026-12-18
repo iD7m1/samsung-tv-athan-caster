@@ -46,6 +46,7 @@ LOG_FILE = os.path.join(BASE_DIR, "athan_caster.log")
 
 PRAYER_NAMES = ("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 MEDIA_EXTENSIONS = (".mp3", ".mp4", ".m4a", ".wav", ".aac")
+MAX_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB upload cap
 
 ADHANPY_METHODS = [
     {"id": "UMM_AL_QURA", "label": "Umm al-Qura University, Makkah"},
@@ -1370,6 +1371,108 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                 "stopped": stopped,
                 "message": "Stopping Athan and restoring TV..." if stopped else "No active Athan playback.",
             })
+            return
+
+        # 3c. Media File Upload (raw binary stream, restricted to audio/video extensions)
+        if url.path == "/api/media/upload":
+            params = urllib.parse.parse_qs(url.query)
+            raw_name = params.get("filename", [""])[0].strip()
+            try:
+                content_len = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                content_len = 0
+
+            def _reject_upload(msg: str, status: int = 400):
+                # Drain small unread request bodies so clients on Windows receive the JSON error cleanly
+                if 0 < content_len <= 2 * 1024 * 1024:
+                    try:
+                        self.rfile.read(content_len)
+                    except Exception:
+                        pass
+                self._send_json({"success": False, "error": msg}, status=status)
+
+            if not raw_name or "/" in raw_name or "\\" in raw_name or ".." in raw_name:
+                _reject_upload("Invalid filename.", status=400)
+                return
+
+            clean_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.basename(raw_name)).strip(". ")
+            ext = os.path.splitext(clean_name)[1].lower()
+            if not clean_name or ext not in MEDIA_EXTENSIONS:
+                _reject_upload(f"Only {', '.join(MEDIA_EXTENSIONS)} files are allowed.", status=400)
+                return
+
+            if content_len <= 0:
+                _reject_upload("Empty upload body.", status=400)
+                return
+            if content_len > MAX_UPLOAD_BYTES:
+                _reject_upload("File exceeds 150 MB limit.", status=413)
+                return
+
+            dest_path = os.path.abspath(os.path.join(BASE_DIR, clean_name))
+            if os.path.dirname(dest_path) != os.path.abspath(BASE_DIR):
+                _reject_upload("Invalid filename.", status=400)
+                return
+
+            tmp_path = dest_path + ".upload.tmp"
+            remaining = content_len
+            try:
+                with open(tmp_path, "wb") as out_f:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(64 * 1024, remaining))
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        remaining -= len(chunk)
+                if remaining != 0:
+                    raise IOError("Incomplete upload received.")
+                os.replace(tmp_path, dest_path)
+                size_kb = os.path.getsize(dest_path) // 1024
+                logger.info(f"[+] Uploaded media file: {clean_name} ({size_kb} KB)")
+                self._send_json({
+                    "success": True,
+                    "filename": clean_name,
+                    "size_kb": size_kb,
+                    "available_media_files": list_media_files(),
+                    "message": f"Uploaded {clean_name} ({size_kb} KB)",
+                })
+            except Exception as e:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except OSError:
+                    pass
+                self._send_json({"success": False, "error": f"Upload failed: {e}"}, status=500)
+            return
+
+        # 3d. Delete Unused Media File
+        if url.path == "/api/media/delete":
+            params = urllib.parse.parse_qs(url.query)
+            raw_name = params.get("filename", [""])[0]
+            clean_name = os.path.basename(raw_name.strip())
+            ext = os.path.splitext(clean_name)[1].lower()
+            if not clean_name or ext not in MEDIA_EXTENSIONS:
+                self._send_json({"success": False, "error": "Invalid media filename."}, status=400)
+                return
+            if clean_name in get_allowed_media_filenames():
+                self._send_json(
+                    {"success": False, "error": "Cannot delete a currently active Athan media file."},
+                    status=400,
+                )
+                return
+            target_path = os.path.abspath(os.path.join(BASE_DIR, clean_name))
+            if os.path.dirname(target_path) != os.path.abspath(BASE_DIR) or not os.path.isfile(target_path):
+                self._send_json({"success": False, "error": "Media file not found."}, status=404)
+                return
+            try:
+                os.remove(target_path)
+                logger.info(f"[+] Deleted unused media file: {clean_name}")
+                self._send_json({
+                    "success": True,
+                    "available_media_files": list_media_files(),
+                    "message": f"Deleted {clean_name}",
+                })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
             return
 
         # 4. Service Control (Restart / Shutdown)
