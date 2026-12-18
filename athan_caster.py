@@ -8,6 +8,7 @@ import time
 import socket
 import logging
 import argparse
+import platform
 import threading
 import subprocess
 import webbrowser
@@ -47,6 +48,8 @@ LOG_FILE = os.path.join(BASE_DIR, "athan_caster.log")
 PRAYER_NAMES = ("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 MEDIA_EXTENSIONS = (".mp3", ".mp4", ".m4a", ".wav", ".aac")
 MAX_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB upload cap
+APP_VERSION = "1.1.0"
+GITHUB_REPO_URL = "https://github.com/iD7m1/samsung-tv-athan-caster"
 
 ADHANPY_METHODS = [
     {"id": "UMM_AL_QURA", "label": "Umm al-Qura University, Makkah"},
@@ -1257,6 +1260,125 @@ def calculate_prayers_for_date(
     return _calculate_adhanpy(cfg, target_date), f"Offline (adhanpy · {method_label})"
 
 
+# ================= LOGGING & ISSUE DIAGNOSTICS =================
+def _redact_sensitive_text(text: str) -> str:
+    """Scrubs local IPs, MAC addresses, and webhook URLs from logs before sharing."""
+    if not text:
+        return ""
+    out = text
+    cfg = config_manager.get_all()
+
+    # Redact exact configured secrets first
+    webhook_url = (cfg.get("notifications") or {}).get("webhook_url", "")
+    if webhook_url:
+        out = out.replace(webhook_url, "<REDACTED_WEBHOOK>")
+        # Also redact the final topic/token segment if webhook is ntfy/discord
+        tail = webhook_url.rstrip("/").split("/")[-1]
+        if len(tail) >= 6:
+            out = out.replace(tail, "<REDACTED_TOPIC>")
+
+    for key in ("tv_ip", "tv_mac"):
+        val = str(cfg.get(key) or "").strip()
+        if val:
+            out = re.sub(re.escape(val), "<REDACTED_MAC>" if "mac" in key else "<REDACTED_IP>", out, flags=re.IGNORECASE)
+
+    for tv in cfg.get("tvs") or []:
+        if isinstance(tv, dict):
+            for key in ("ip", "mac"):
+                val = str(tv.get(key) or "").strip()
+                if val:
+                    out = re.sub(
+                        re.escape(val),
+                        "<REDACTED_MAC>" if key == "mac" else "<REDACTED_IP>",
+                        out,
+                        flags=re.IGNORECASE,
+                    )
+
+    # Generic regex redaction for webhook URLs, MACs, and private/LAN/Tailscale IPv4s
+    out = re.sub(
+        r"https?://[^\s\"'<>]+(?:ntfy\.sh|discord\.com/api/webhooks|hooks\.slack\.com|webhook)[^\s\"'<>]*",
+        "<REDACTED_WEBHOOK>",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", "<REDACTED_MAC>", out)
+    out = re.sub(
+        r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b",
+        "<REDACTED_IP>",
+        out,
+    )
+    return out
+
+
+def read_log_tail(max_lines: int = 150) -> tuple[list[str], int]:
+    """Returns the last N lines of athan_caster.log and total file size in bytes."""
+    if not os.path.isfile(LOG_FILE):
+        return [], 0
+    total_bytes = os.path.getsize(LOG_FILE)
+    with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+        tail = list(collections.deque((line.rstrip("\r\n") for line in f), maxlen=max_lines))
+    return tail, total_bytes
+
+
+def build_github_issue_diagnostics() -> dict[str, Any]:
+    """Builds sanitized system metadata, redacted log excerpt, and a pre-filled GitHub issue URL."""
+    cfg = config_manager.get_all()
+    active_media, _ = resolve_media_file()
+    media_ext = os.path.splitext(active_media)[1].lower() or "unknown"
+    notif_cfg = cfg.get("notifications") or {}
+    channels = notif_cfg.get("channels") or {}
+    tvs = cfg.get("tvs") or []
+
+    sys_info = {
+        "app_version": APP_VERSION,
+        "os": platform.platform(),
+        "python": sys.version.split()[0],
+        "prayer_source": cfg.get("prayer_source", "adhanpy"),
+        "media_format": media_ext,
+        "fajr_media_configured": bool(cfg.get("fajr_media_filename")),
+        "configured_tvs": max(1, len(tvs)),
+        "wake_on_lan": bool(cfg.get("wake_on_lan", True)),
+        "turn_off_if_woken": bool(cfg.get("turn_off_if_woken", True)),
+        "webhook_enabled": bool(channels.get("webhook", False)),
+        "webhook_format": notif_cfg.get("webhook_format", "ntfy"),
+        "tray_available": TRAY_AVAILABLE,
+    }
+
+    tail_lines, total_bytes = read_log_tail(35)
+    redacted_log = _redact_sensitive_text("\n".join(tail_lines))
+    if len(redacted_log) > 2500:
+        redacted_log = "... (truncated)\n" + redacted_log[-2500:]
+
+    sys_lines = "\n".join(f"- **{k.replace('_', ' ').title()}:** `{v}`" for k, v in sys_info.items())
+    body = (
+        "### Describe the bug\n"
+        "A clear and concise description of what happened.\n\n"
+        "### Steps to reproduce\n"
+        "1. \n2. \n\n"
+        "### System Information\n"
+        f"{sys_lines}\n\n"
+        "### Recent Logs (Auto-Redacted)\n"
+        "```log\n"
+        f"{redacted_log or '(no log entries yet)'}\n"
+        "```\n\n"
+        "> *Tip: If more history is helpful, click **Download Redacted Log** in the dashboard and drag-and-drop the file here.*\n"
+    )
+
+    query = urllib.parse.urlencode({
+        "template": "bug_report.md",
+        "title": "[Bug] ",
+        "body": body,
+    })
+    issue_url = f"{GITHUB_REPO_URL}/issues/new?{query}"
+
+    return {
+        "issue_url": issue_url,
+        "system_info": sys_info,
+        "log_size_kb": round(total_bytes / 1024.0, 1),
+        "body": body,
+    }
+
+
 # ================= HTTP HANDLER (DLNA STREAMING & DASHBOARD) =================
 class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
     """Handles DLNA HTTP 206 Byte-Range streaming, the Web Dashboard, and REST API."""
@@ -1732,6 +1854,52 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                 "notifications": items,
                 "latest_id": notification_manager.get_latest_id(),
             })
+            return
+
+        # 5b. In-App Log Viewer
+        if url.path == "/api/logs":
+            params = urllib.parse.parse_qs(url.query)
+            try:
+                max_lines = int(params.get("lines", ["150"])[0])
+            except ValueError:
+                max_lines = 150
+            max_lines = max(10, min(500, max_lines))
+            lines, total_bytes = read_log_tail(max_lines)
+            self._send_json({
+                "success": True,
+                "lines": lines,
+                "count": len(lines),
+                "total_size_kb": round(total_bytes / 1024.0, 1),
+                "log_file": os.path.basename(LOG_FILE),
+            })
+            return
+
+        # 5c. Download Full (or Redacted) Log File
+        if url.path == "/api/logs/download":
+            params = urllib.parse.parse_qs(url.query)
+            redacted = params.get("redacted", ["0"])[0].lower() in ("1", "true", "yes")
+            if os.path.isfile(LOG_FILE):
+                with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+                    content_text = f.read()
+            else:
+                content_text = "(Log file has not been created yet.)\n"
+            if redacted:
+                content_text = _redact_sensitive_text(content_text)
+            payload = content_text.encode("utf-8")
+            dl_name = "athan_caster_redacted.log" if redacted else "athan_caster.log"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
+        # 5d. GitHub Issue Diagnostics Builder
+        if url.path == "/api/diagnostics/issue":
+            diag = build_github_issue_diagnostics()
+            self._send_json({"success": True, **diag})
             return
 
         # 6. DND & Test Actions

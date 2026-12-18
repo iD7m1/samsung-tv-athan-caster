@@ -256,6 +256,39 @@
             gap: 10px;
             flex-wrap: wrap;
         }
+        .log-viewer {
+            background: #090e1a;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            max-height: 380px;
+            overflow: auto;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.78rem;
+            line-height: 1.48;
+            color: #cbd5e1;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            margin: 0;
+            direction: ltr;
+            text-align: left;
+        }
+        .sysinfo-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 8px;
+            margin: 10px 0 14px;
+        }
+        .sysinfo-item {
+            background: var(--card-alt);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-size: 0.8rem;
+            overflow-wrap: anywhere;
+        }
+        .sysinfo-item span { display: block; color: var(--muted); font-size: 0.72rem; margin-bottom: 2px; }
 
         /* Form Elements */
         .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
@@ -445,6 +478,7 @@
             <button class="tab-btn" onclick="switchTab('prayers', this)">Prayer Times</button>
             <button class="tab-btn" onclick="switchTab('audio', this)">Audio &amp; Media</button>
             <button class="tab-btn" onclick="switchTab('notifications', this)">Notifications</button>
+            <button class="tab-btn" onclick="switchTab('logs', this)">Logs &amp; Support</button>
         </nav>
 
         <!-- ================= TAB 1: DASHBOARD ================= -->
@@ -892,6 +926,39 @@
                 </div>
             </div>
         </section>
+
+        <!-- ================= TAB 6: LOGS & SUPPORT ================= -->
+        <section id="tab-logs" class="tab-panel">
+            <div class="card">
+                <h3>Application Logs</h3>
+                <p class="subnote" id="logMetaLine">Inspect recent entries from <code>athan_caster.log</code> or download the full log file.</p>
+                <div class="inline-row" style="margin-bottom:10px;">
+                    <div class="field" style="flex:0 1 160px;">
+                        <label for="logLinesSelect">Lines to Show</label>
+                        <select id="logLinesSelect" onchange="loadLogs()">
+                            <option value="50">Last 50 lines</option>
+                            <option value="150" selected>Last 150 lines</option>
+                            <option value="300">Last 300 lines</option>
+                            <option value="500">Last 500 lines</option>
+                        </select>
+                    </div>
+                    <button class="btn-slate" type="button" onclick="loadLogs()">🔄 Refresh Logs</button>
+                    <button class="btn-blue" type="button" onclick="downloadLogFile(false)">📥 Download Full Log</button>
+                    <button class="btn-emerald" type="button" onclick="downloadLogFile(true)">🛡️ Download Redacted Log</button>
+                </div>
+                <pre id="logViewer" class="log-viewer">Open this tab or click Refresh Logs to load recent entries...</pre>
+            </div>
+
+            <div class="card">
+                <h3>Report an Issue on GitHub</h3>
+                <p class="subnote">Opens a pre-filled GitHub issue with your system information and recent <b>auto-redacted</b> logs (local IPs, MAC addresses, and webhook URLs are automatically scrubbed). GitHub URLs cannot attach files automatically, so you can also download the redacted log above and drag-and-drop it into the GitHub issue if more history is needed.</p>
+                <div id="sysInfoGrid" class="sysinfo-grid"></div>
+                <div class="save-bar" style="justify-content:flex-start;">
+                    <button class="btn-blue" type="button" id="openGhIssueBtn" onclick="openGitHubIssue()">🐛 Open GitHub Issue</button>
+                    <button class="btn-slate" type="button" onclick="copyDiagnosticsReport()">📋 Copy Diagnostics Markdown</button>
+                </div>
+            </div>
+        </section>
     </div>
 
     <div id="toast" class="toast">Action submitted</div>
@@ -1015,6 +1082,10 @@
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
             document.getElementById('tab-' + tabId).classList.add('active');
             btn.classList.add('active');
+            if (tabId === 'logs') {
+                loadLogs();
+                loadDiagnosticsPreview();
+            }
         }
 
         async function callApi(url, method = 'GET') {
@@ -1702,6 +1773,86 @@
                 out.innerHTML = renderDiscoveredTv(data.device);
             } catch (e) {
                 out.innerHTML = `<div class="subnote" style="color:var(--red);">${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        let cachedDiagnostics = null;
+
+        async function loadLogs() {
+            const viewer = document.getElementById('logViewer');
+            const meta = document.getElementById('logMetaLine');
+            const linesCount = document.getElementById('logLinesSelect')?.value || '150';
+            viewer.textContent = 'Loading logs...';
+            try {
+                const res = await fetch('/api/logs?lines=' + encodeURIComponent(linesCount), { cache: 'no-store' });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    viewer.textContent = 'Failed to load logs.';
+                    return;
+                }
+                meta.textContent = `${data.log_file} · ${data.total_size_kb} KB · showing last ${data.count} line(s)`;
+                viewer.textContent = data.lines.length ? data.lines.join('\n') : '(No log entries yet.)';
+                viewer.scrollTop = viewer.scrollHeight;
+            } catch (e) {
+                viewer.textContent = 'Error loading logs: ' + e.message;
+            }
+        }
+
+        function downloadLogFile(redacted) {
+            const url = redacted ? '/api/logs/download?redacted=1' : '/api/logs/download';
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = redacted ? 'athan_caster_redacted.log' : 'athan_caster.log';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            showToast(redacted ? 'Downloading redacted log file...' : 'Downloading full log file...');
+        }
+
+        async function loadDiagnosticsPreview() {
+            const grid = document.getElementById('sysInfoGrid');
+            try {
+                const res = await fetch('/api/diagnostics/issue', { cache: 'no-store' });
+                const data = await res.json();
+                if (!res.ok || !data.success) return;
+                cachedDiagnostics = data;
+                const entries = Object.entries(data.system_info || {});
+                grid.innerHTML = entries.map(([k, v]) => `
+                    <div class="sysinfo-item">
+                        <span>${escapeHtml(k.replace(/_/g, ' '))}</span>
+                        <b>${escapeHtml(String(v))}</b>
+                    </div>
+                `).join('');
+            } catch (e) {}
+        }
+
+        async function openGitHubIssue() {
+            try {
+                const res = await fetch('/api/diagnostics/issue', { cache: 'no-store' });
+                const data = await res.json();
+                if (!res.ok || !data.success || !data.issue_url) {
+                    showToast('Could not build diagnostics URL');
+                    return;
+                }
+                cachedDiagnostics = data;
+                window.open(data.issue_url, '_blank', 'noopener');
+                showToast('Opened pre-filled GitHub issue (drag-and-drop downloaded log if needed)');
+            } catch (e) {
+                showToast('Failed to prepare GitHub issue: ' + e.message);
+            }
+        }
+
+        async function copyDiagnosticsReport() {
+            if (!cachedDiagnostics) await loadDiagnosticsPreview();
+            if (!cachedDiagnostics?.body) {
+                showToast('No diagnostics loaded yet');
+                return;
+            }
+            try {
+                await navigator.clipboard.writeText(cachedDiagnostics.body);
+                showToast('Copied sanitized diagnostics Markdown!');
+            } catch (e) {
+                showToast('Clipboard copy failed');
             }
         }
 
