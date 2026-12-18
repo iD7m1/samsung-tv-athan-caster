@@ -226,6 +226,36 @@
             line-height: 1.5;
         }
         .ntfy-box code { color: #a7f3d0; font-size: 0.86rem; word-break: break-all; }
+        .countdown-card {
+            background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(59,130,246,0.12));
+            border: 1px solid rgba(16,185,129,0.45);
+            border-radius: 12px;
+            padding: 14px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .countdown-time {
+            font-family: monospace;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--primary);
+            letter-spacing: 0.5px;
+        }
+        .date-meta { font-size: 0.8rem; color: var(--muted); margin-top: 3px; }
+        .now-playing-bar {
+            display: none;
+            background: rgba(16, 185, 129, 0.16);
+            border: 1px solid var(--primary);
+            border-radius: 12px;
+            padding: 12px 14px;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
 
         /* Form Elements */
         .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
@@ -401,6 +431,14 @@
             <button class="btn-slate btn-sm" onclick="dismissLiveAlert()" aria-label="Dismiss">✕</button>
         </div>
 
+        <div id="nowPlayingBanner" class="now-playing-bar">
+            <div>
+                <div id="nowPlayingTitle" style="font-weight:700; color:var(--primary);">▶ Playing Now</div>
+                <div id="nowPlayingSub" style="font-size:0.83rem; color:var(--muted); margin-top:2px;"></div>
+            </div>
+            <button class="btn-red btn-sm" onclick="stopActiveAthan()">⏹ Stop Athan</button>
+        </div>
+
         <nav class="tabs" role="tablist">
             <button class="tab-btn active" onclick="switchTab('dashboard', this)">Dashboard</button>
             <button class="tab-btn" onclick="switchTab('tv', this)">TV &amp; Power</button>
@@ -411,6 +449,14 @@
 
         <!-- ================= TAB 1: DASHBOARD ================= -->
         <section id="tab-dashboard" class="tab-panel active">
+            <div class="countdown-card">
+                <div>
+                    <div id="countdownLabel" style="font-weight:700; font-size:1rem;">Next Prayer</div>
+                    <div id="dateLine" class="date-meta">Loading date...</div>
+                </div>
+                <div id="countdownClock" class="countdown-time">--:--:--</div>
+            </div>
+
             <div class="card">
                 <h3>Do Not Disturb (DND)</h3>
                 <div class="grid-buttons">
@@ -842,6 +888,34 @@
         let lastSeenNotifId = null;
         let statusTimer = null;
         let audioCtx = null;
+        let nextPrayerTarget = null;
+        let serverClockOffsetMs = 0;
+
+        function formatCountdown(ms) {
+            const totalSec = Math.max(0, Math.floor(ms / 1000));
+            const h = Math.floor(totalSec / 3600);
+            const m = Math.floor((totalSec % 3600) / 60);
+            const s = totalSec % 60;
+            return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
+        }
+
+        function tickCountdown() {
+            const clockEl = document.getElementById('countdownClock');
+            const labelEl = document.getElementById('countdownLabel');
+            if (!nextPrayerTarget || !nextPrayerTarget.epoch_ms) {
+                clockEl.textContent = '--:--:--';
+                return;
+            }
+            const nowMs = Date.now() + serverClockOffsetMs;
+            const diff = nextPrayerTarget.epoch_ms - nowMs;
+            const dayTag = nextPrayerTarget.tomorrow ? ' (Tomorrow)' : '';
+            labelEl.textContent = `Next: ${nextPrayerTarget.name} at ${nextPrayerTarget.time}${dayTag}`;
+            clockEl.textContent = formatCountdown(diff);
+        }
+
+        async function stopActiveAthan() {
+            await callApi('/api/playback/stop', 'POST');
+        }
 
         function unlockAudio() {
             const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -1144,6 +1218,23 @@
 
                 document.getElementById('sourceBadge').textContent = 'Source: ' + (data.active_source_label || '');
                 document.getElementById('mediaBadge').textContent = 'Media: ' + (data.active_media || '');
+
+                if (data.server_epoch_ms) {
+                    serverClockOffsetMs = data.server_epoch_ms - Date.now();
+                }
+                nextPrayerTarget = data.next_prayer || null;
+                const hijriText = data.hijri_date?.en || '';
+                document.getElementById('dateLine').textContent = [data.date, hijriText].filter(Boolean).join(' · ');
+                tickCountdown();
+
+                const npBox = document.getElementById('nowPlayingBanner');
+                if (data.playback && data.playback.active) {
+                    document.getElementById('nowPlayingTitle').textContent = `▶ Playing Now: ${data.playback.prayer || 'Athan'}`;
+                    document.getElementById('nowPlayingSub').textContent = `Casting ${data.playback.media || ''}`;
+                    npBox.style.display = 'flex';
+                } else {
+                    npBox.style.display = 'none';
+                }
 
                 const list = document.getElementById('prayerList');
                 list.innerHTML = (data.prayers || []).map(p => {
@@ -1511,6 +1602,7 @@
         document.getElementById('notif_webhook_format').addEventListener('change', updateNtfyHelper);
         loadConfig().then(refreshStatus);
         statusTimer = setInterval(refreshStatus, 4000);
+        setInterval(tickCountdown, 1000);
     </script>
 </body>
 </html>

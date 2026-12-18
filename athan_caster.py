@@ -174,12 +174,38 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 _playback_lock = threading.Lock()
+_playback_state_lock = threading.Lock()
+_stop_playback_event = threading.Event()
+_playback_state: dict[str, Any] = {"active": False, "prayer": None, "media": None, "started_at": None}
 _cached_upnp_device = None
 _today_schedule_cache: dict[str, datetime.datetime] = {}
+_hijri_date_cache: dict[str, str] = {}
 _active_source_label = "Offline (adhanpy)"
 _tray_icon_instance = None
 _http_server = None
 _startup_args: list[str] = []
+
+
+def get_playback_state() -> dict[str, Any]:
+    with _playback_state_lock:
+        return dict(_playback_state)
+
+
+def set_playback_state(active: bool, prayer: str | None = None, media: str | None = None) -> None:
+    with _playback_state_lock:
+        _playback_state["active"] = active
+        _playback_state["prayer"] = prayer if active else None
+        _playback_state["media"] = media if active else None
+        _playback_state["started_at"] = int(time.time() * 1000) if active else None
+
+
+def stop_active_athan() -> bool:
+    """Signals the active playback monitor to stop casting and restore the TV immediately."""
+    with _playback_state_lock:
+        if not _playback_state["active"]:
+            return False
+    _stop_playback_event.set()
+    return True
 
 
 def setup_logger() -> logging.Logger:
@@ -1109,7 +1135,44 @@ def _calculate_adhanpy(cfg: dict[str, Any], target_date: datetime.datetime) -> d
     }
 
 
+HIJRI_MONTHS_EN = (
+    "Muharram", "Safar", "Rabi al-Awwal", "Rabi al-Thani",
+    "Jumada al-Awwal", "Jumada al-Thani", "Rajab", "Shaban",
+    "Ramadan", "Shawwal", "Dhul Qadah", "Dhul Hijjah",
+)
+HIJRI_MONTHS_AR = (
+    "محرم", "صفر", "ربيع الأول", "ربيع الآخر",
+    "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان",
+    "رمضان", "شوال", "ذو القعدة", "ذو الحجة",
+)
+
+
+def compute_hijri_date(d: datetime.date) -> dict[str, str]:
+    """Computes approximate Islamic (Hijri) date locally using the Kuwaiti/tabular algorithm."""
+    jd = (
+        int((1461 * (d.year + 4800 + int((d.month - 14) / 12))) / 4)
+        + int((367 * (d.month - 2 - 12 * int((d.month - 14) / 12))) / 12)
+        - int((3 * int((d.year + 4900 + int((d.month - 14) / 12)) / 100)) / 4)
+        + d.day
+        - 32075
+    )
+    l = jd - 1948440 + 10632
+    n = int((l - 1) / 10631)
+    l = l - 10631 * n + 354
+    j = (int((10985 - l) / 5316)) * (int((50 * l) / 17719)) + (int(l / 5670)) * (int((43 * l) / 15238))
+    l = l - (int((30 - j) / 15)) * (int((17719 * j) / 50)) - (int(j / 16)) * (int((15238 * j) / 43)) + 29
+    month = int((24 * l) / 709)
+    day = l - int((709 * month) / 24)
+    year = 30 * n + j - 30
+    idx = max(0, min(11, month - 1))
+    return {
+        "en": f"{day} {HIJRI_MONTHS_EN[idx]} {year} AH",
+        "ar": f"{day} {HIJRI_MONTHS_AR[idx]} {year} هـ",
+    }
+
+
 def _fetch_aladhan(cfg: dict[str, Any], target_date: datetime.datetime, by_city: bool = False) -> dict[str, datetime.datetime]:
+    global _hijri_date_cache
     tz = ZoneInfo(cfg["timezone"])
     date_str = target_date.strftime("%d-%m-%Y")
     school = 1 if cfg.get("madhab") == "HANAFI" else 0
@@ -1137,6 +1200,15 @@ def _fetch_aladhan(cfg: dict[str, Any], target_date: datetime.datetime, by_city:
     payload = resp.json()
     if payload.get("code") != 200 or "data" not in payload:
         raise RuntimeError(f"Unexpected AlAdhan API response: {payload.get('status')}")
+
+    hijri = payload["data"].get("date", {}).get("hijri")
+    if hijri and hijri.get("day") and hijri.get("year"):
+        m_en = (hijri.get("month") or {}).get("en", "")
+        m_ar = (hijri.get("month") or {}).get("ar", "")
+        _hijri_date_cache = {
+            "en": f"{hijri['day']} {m_en} {hijri['year']} AH".strip(),
+            "ar": f"{hijri['day']} {m_ar} {hijri['year']} هـ".strip(),
+        }
 
     timings = payload["data"]["timings"]
     return {name: _parse_hhmm(timings[name], target_date, tz) for name in PRAYER_NAMES}
@@ -1290,6 +1362,16 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
             self._send_json({"success": True, "message": "Notifications cleared"})
             return
 
+        # 3b. Stop Active Athan Playback
+        if url.path == "/api/playback/stop":
+            stopped = stop_active_athan()
+            self._send_json({
+                "success": True,
+                "stopped": stopped,
+                "message": "Stopping Athan and restoring TV..." if stopped else "No active Athan playback.",
+            })
+            return
+
         # 4. Service Control (Restart / Shutdown)
         if url.path == "/api/service":
             params = urllib.parse.parse_qs(url.query)
@@ -1434,13 +1516,24 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
             wol_map = cfg.get("prayer_wake_on_lan", {})
             global_wol = cfg.get("wake_on_lan", True)
 
+            next_prayer_info = None
+            first_enabled_today = None
+
             for name, dt in _today_schedule_cache.items():
                 is_enabled = enabled_map.get(name, True)
                 passed = dt <= now
                 is_next = False
+                if is_enabled and first_enabled_today is None:
+                    first_enabled_today = (name, dt)
                 if is_enabled and not passed and not next_found:
                     is_next = True
                     next_found = True
+                    next_prayer_info = {
+                        "name": name,
+                        "time": dt.strftime("%H:%M"),
+                        "epoch_ms": int(dt.timestamp() * 1000),
+                        "tomorrow": False,
+                    }
                 schedule_list.append({
                     "name": name,
                     "time": dt.strftime("%H:%M"),
@@ -1452,9 +1545,20 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                     "offset": offsets.get(name, 0),
                 })
 
+            if next_prayer_info is None and first_enabled_today is not None:
+                n_name, n_dt = first_enabled_today
+                tomorrow_dt = n_dt + datetime.timedelta(days=1)
+                next_prayer_info = {
+                    "name": n_name,
+                    "time": tomorrow_dt.strftime("%H:%M"),
+                    "epoch_ms": int(tomorrow_dt.timestamp() * 1000),
+                    "tomorrow": True,
+                }
+
             power_state = get_tv_power_state(timeout=0.5)
             tv_online = power_state == "on" or (power_state == "offline" and is_tv_online(0.35))
             active_media, _ = resolve_media_file()
+            hijri = _hijri_date_cache or compute_hijri_date(now.date())
 
             self._send_json({
                 "dnd": dnd_manager.get_status_dict(),
@@ -1462,6 +1566,10 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                 "tv_power_state": power_state,
                 "now": now.strftime("%H:%M:%S"),
                 "date": str(now.date()),
+                "hijri_date": hijri,
+                "server_epoch_ms": int(time.time() * 1000),
+                "next_prayer": next_prayer_info,
+                "playback": get_playback_state(),
                 "active_source_label": _active_source_label,
                 "active_media": active_media,
                 "fajr_media": cfg.get("fajr_media_filename", ""),
@@ -1749,6 +1857,9 @@ def wait_for_completion_and_restore(
         playback_started = False
 
         while (time.time() - start_time) < max_duration:
+            if _stop_playback_event.is_set():
+                logger.info(f"[*] Stop requested by user during {prayer_name} Athan.")
+                break
             try:
                 info = av_transport.GetTransportInfo(InstanceID=0)
                 state = info.get("CurrentTransportState", "")
@@ -1784,7 +1895,9 @@ def wait_for_completion_and_restore(
                 _cached_upnp_device = None
                 break
 
-            time.sleep(0.3 if not playback_started else 1.0)
+            if _stop_playback_event.wait(0.3 if not playback_started else 1.0):
+                logger.info(f"[*] Stop requested by user during {prayer_name} Athan.")
+                break
         else:
             logger.info("[!] Reached safety timeout. Proceeding to restore TV state.")
 
@@ -1864,6 +1977,8 @@ def wait_for_completion_and_restore(
         )
 
     finally:
+        set_playback_state(False)
+        _stop_playback_event.clear()
         _playback_lock.release()
 
 
@@ -2060,6 +2175,8 @@ def trigger_athan(prayer_name: str = "Prayer"):
             )
 
         av_transport.Play(InstanceID=0, Speed="1")
+        _stop_playback_event.clear()
+        set_playback_state(True, prayer_name, active_media_name)
         logger.info(f"[+] Athan media ({active_media_name}) is playing.")
 
         notification_manager.notify(
