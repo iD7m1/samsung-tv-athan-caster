@@ -130,6 +130,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "Maghrib": 0,
         "Isha": 0,
     },
+    "prayer_enabled": {
+        "Fajr": True,
+        "Dhuhr": True,
+        "Asr": True,
+        "Maghrib": True,
+        "Isha": True,
+    },
+    "prayer_wake_on_lan": {
+        "Fajr": True,
+        "Dhuhr": True,
+        "Asr": True,
+        "Maghrib": True,
+        "Isha": True,
+    },
     "notifications": {
         "enabled": True,
         "channels": {
@@ -386,6 +400,12 @@ class ConfigManager:
         for p in PRAYER_NAMES:
             offsets[p] = _validate_int_range(raw_offsets.get(p, 0), f"{p} offset", -60, 60)
         cfg["prayer_offsets_min"] = offsets
+
+        raw_enabled = cfg.get("prayer_enabled") or {}
+        cfg["prayer_enabled"] = {p: _as_bool(raw_enabled.get(p, True)) for p in PRAYER_NAMES}
+
+        raw_wol = cfg.get("prayer_wake_on_lan") or {}
+        cfg["prayer_wake_on_lan"] = {p: _as_bool(raw_wol.get(p, True)) for p in PRAYER_NAMES}
 
         # Notifications
         ncfg = cfg.get("notifications") or {}
@@ -1212,8 +1232,8 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                     "latitude", "longitude", "timezone", "prayer_source",
                     "calculation_method", "madhab", "aladhan_method",
                     "aladhan_city", "aladhan_country", "manual_times",
-                    "prayer_offsets_min", "athan_volumes", "athan_default_volume",
-                    "notifications",
+                    "prayer_offsets_min", "prayer_enabled", "prayer_wake_on_lan",
+                    "athan_volumes", "athan_default_volume", "notifications",
                 }
                 if any(k in reschedule_keys for k in changed):
                     schedule_daily_prayers()
@@ -1410,11 +1430,15 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
             volumes = cfg.get("athan_volumes", {})
             default_vol = cfg.get("athan_default_volume", 6)
             offsets = cfg.get("prayer_offsets_min", {})
+            enabled_map = cfg.get("prayer_enabled", {})
+            wol_map = cfg.get("prayer_wake_on_lan", {})
+            global_wol = cfg.get("wake_on_lan", True)
 
             for name, dt in _today_schedule_cache.items():
+                is_enabled = enabled_map.get(name, True)
                 passed = dt <= now
                 is_next = False
-                if not passed and not next_found:
+                if is_enabled and not passed and not next_found:
                     is_next = True
                     next_found = True
                 schedule_list.append({
@@ -1422,6 +1446,8 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                     "time": dt.strftime("%H:%M"),
                     "passed": passed,
                     "is_next": is_next,
+                    "enabled": is_enabled,
+                    "wake_on_lan": bool(global_wol and wol_map.get(name, True)),
                     "volume": volumes.get(name, default_vol),
                     "offset": offsets.get(name, 0),
                 })
@@ -1848,6 +1874,11 @@ def trigger_athan(prayer_name: str = "Prayer"):
     tz = config_manager.get_timezone()
     logger.info(f"\n[{datetime.datetime.now(tz).strftime('%H:%M:%S')}] Triggering {prayer_name} Athan!")
 
+    # Per-prayer enable check (skip for manual/test triggers)
+    if prayer_name in PRAYER_NAMES and not cfg.get("prayer_enabled", {}).get(prayer_name, True):
+        logger.info(f"[*] {prayer_name} Athan is disabled in configuration. Skipping.")
+        return
+
     # Check Do Not Disturb (DND) and consume skip_next only here
     is_dnd, reason = dnd_manager.is_active(prayer_name, consume=True)
     if is_dnd:
@@ -1867,7 +1898,8 @@ def trigger_athan(prayer_name: str = "Prayer"):
 
     tv_ip = cfg["tv_ip"]
     tv_mac = cfg["tv_mac"]
-    wake_on_lan = cfg["wake_on_lan"]
+    prayer_wol_allowed = cfg.get("prayer_wake_on_lan", {}).get(prayer_name, True) if prayer_name in PRAYER_NAMES else True
+    wake_on_lan = bool(cfg["wake_on_lan"] and prayer_wol_allowed)
     turn_off_if_woken = cfg["turn_off_if_woken"]
     wake_timeout = cfg["wake_timeout_sec"]
     http_port = cfg["http_port"]
@@ -2101,6 +2133,8 @@ def schedule_daily_prayers():
     _today_schedule_cache = {}
 
     offsets = cfg.get("prayer_offsets_min", {})
+    enabled_map = cfg.get("prayer_enabled", {})
+    wol_map = cfg.get("prayer_wake_on_lan", {})
     volumes = cfg.get("athan_volumes", {})
     default_vol = cfg.get("athan_default_volume", 6)
 
@@ -2119,25 +2153,29 @@ def schedule_daily_prayers():
         adjusted_dt = dt + datetime.timedelta(minutes=offset_min)
         _today_schedule_cache[name] = adjusted_dt
 
+        is_enabled = enabled_map.get(name, True)
+        wol_on = cfg.get("wake_on_lan", True) and wol_map.get(name, True)
         time_str = adjusted_dt.strftime("%H:%M")
-        status = "Upcoming" if adjusted_dt > now else "Passed (scheduled for tomorrow)"
+        status = "Disabled" if not is_enabled else ("Upcoming" if adjusted_dt > now else "Passed (scheduled for tomorrow)")
         vol = volumes.get(name, default_vol)
         offset_note = f" (offset {offset_min:+d}m)" if offset_min != 0 else ""
-        logger.info(f"  - {name:<8}: {time_str}{offset_note} [Vol: {vol}] ({status})")
+        wol_note = "" if wol_on else " [No WoL]"
+        logger.info(f"  - {name:<8}: {time_str}{offset_note} [Vol: {vol}]{wol_note} ({status})")
 
-        schedule.every().day.at(time_str, tz=tz_str).do(
-            trigger_athan, prayer_name=name
-        ).tag("prayers")
+        if is_enabled:
+            schedule.every().day.at(time_str, tz=tz_str).do(
+                trigger_athan, prayer_name=name
+            ).tag("prayers")
 
-        if reminders_enabled:
-            rem_dt = adjusted_dt - datetime.timedelta(minutes=pre_mins)
-            rem_str = rem_dt.strftime("%H:%M")
-            schedule.every().day.at(rem_str, tz=tz_str).do(
-                send_pre_prayer_reminder,
-                prayer_name=name,
-                time_str=time_str,
-                minutes=pre_mins,
-            ).tag("reminders")
+            if reminders_enabled:
+                rem_dt = adjusted_dt - datetime.timedelta(minutes=pre_mins)
+                rem_str = rem_dt.strftime("%H:%M")
+                schedule.every().day.at(rem_str, tz=tz_str).do(
+                    send_pre_prayer_reminder,
+                    prayer_name=name,
+                    time_str=time_str,
+                    minutes=pre_mins,
+                ).tag("reminders")
 
     schedule.every().day.at("00:05", tz=tz_str).do(schedule_daily_prayers).tag("daily_refresh")
 

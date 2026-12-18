@@ -43,6 +43,20 @@
     "Maghrib": 0,
     "Isha": 0
   },
+  "prayer_enabled": {
+    "Fajr": true,
+    "Dhuhr": true,
+    "Asr": true,
+    "Maghrib": true,
+    "Isha": true
+  },
+  "prayer_wake_on_lan": {
+    "Fajr": true,
+    "Dhuhr": true,
+    "Asr": true,
+    "Maghrib": true,
+    "Isha": true
+  },
   "notifications": {
     "enabled": true,
     "channels": {

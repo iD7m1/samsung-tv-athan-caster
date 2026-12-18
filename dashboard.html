@@ -608,6 +608,25 @@
                     <div class="field"><label for="offset_Isha">Isha</label><input type="number" id="offset_Isha" min="-60" max="60"></div>
                 </div>
 
+                <label style="display:block; margin:14px 0 8px;">Enable Casting per Prayer</label>
+                <div class="prayer-checks">
+                    <label class="prayer-chip"><input type="checkbox" id="en_Fajr"> Fajr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="en_Dhuhr"> Dhuhr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="en_Asr"> Asr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="en_Maghrib"> Maghrib</label>
+                    <label class="prayer-chip"><input type="checkbox" id="en_Isha"> Isha</label>
+                </div>
+
+                <label style="display:block; margin:14px 0 6px;">Wake TV from Standby per Prayer</label>
+                <p class="subnote" style="margin-bottom:8px;">Uncheck a prayer (e.g. Fajr) to only cast if the TV is already ON, without waking it from standby.</p>
+                <div class="prayer-checks">
+                    <label class="prayer-chip"><input type="checkbox" id="wol_Fajr"> Fajr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="wol_Dhuhr"> Dhuhr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="wol_Asr"> Asr</label>
+                    <label class="prayer-chip"><input type="checkbox" id="wol_Maghrib"> Maghrib</label>
+                    <label class="prayer-chip"><input type="checkbox" id="wol_Isha"> Isha</label>
+                </div>
+
                 <div id="previewBox" style="margin-top:12px;"></div>
 
                 <div class="save-bar">
@@ -1129,15 +1148,18 @@
                 const list = document.getElementById('prayerList');
                 list.innerHTML = (data.prayers || []).map(p => {
                     let tag = '<span class="tag-upcoming">Upcoming</span>';
-                    if (p.is_next) tag = '<span class="tag-next">NEXT</span>';
+                    if (p.enabled === false) tag = '<span class="tag-passed">Disabled</span>';
+                    else if (p.is_next) tag = '<span class="tag-next">NEXT</span>';
                     else if (p.passed) tag = '<span class="tag-passed">Passed</span>';
                     const off = p.offset ? `<span class="meta-pill">${p.offset > 0 ? '+' : ''}${p.offset}m</span>` : '';
+                    const noWol = (p.enabled !== false && p.wake_on_lan === false) ? '<span class="meta-pill">No WoL</span>' : '';
+                    const rowStyle = p.enabled === false ? 'style="opacity:0.55;"' : '';
                     return `
-                        <div class="prayer-row">
+                        <div class="prayer-row" ${rowStyle}>
                             <div>
                                 <span class="prayer-name">${escapeHtml(p.name)}</span>
                                 <span class="meta-pill">Vol: ${p.volume}</span>
-                                ${off}
+                                ${off}${noWol}
                             </div>
                             <div style="display:flex; align-items:center; gap:10px;">
                                 <span class="prayer-time">${escapeHtml(p.time)}</span>
@@ -1228,6 +1250,8 @@
                 for (const p of PRAYERS) {
                     document.getElementById('manual_' + p).value = currentConfig.manual_times[p] || '05:00';
                     document.getElementById('offset_' + p).value = currentConfig.prayer_offsets_min[p] ?? 0;
+                    document.getElementById('en_' + p).checked = currentConfig.prayer_enabled?.[p] !== false;
+                    document.getElementById('wol_' + p).checked = currentConfig.prayer_wake_on_lan?.[p] !== false;
                     document.getElementById('vol_' + p).value = currentConfig.athan_volumes[p] ?? 6;
                 }
                 updatePrayerSourceFields();
@@ -1267,12 +1291,16 @@
         function collectConfigFromForm() {
             const manual_times = {};
             const prayer_offsets_min = {};
+            const prayer_enabled = {};
+            const prayer_wake_on_lan = {};
             const athan_volumes = {};
             const notif_prayers = {};
 
             for (const p of PRAYERS) {
                 manual_times[p] = document.getElementById('manual_' + p).value;
                 prayer_offsets_min[p] = parseInt(document.getElementById('offset_' + p).value || '0', 10);
+                prayer_enabled[p] = document.getElementById('en_' + p).checked;
+                prayer_wake_on_lan[p] = document.getElementById('wol_' + p).checked;
                 athan_volumes[p] = parseInt(document.getElementById('vol_' + p).value || '6', 10);
                 notif_prayers[p] = document.getElementById('notif_pr_' + p).checked;
             }
@@ -1298,6 +1326,8 @@
                 timezone: document.getElementById('cfg_timezone').value.trim(),
                 manual_times,
                 prayer_offsets_min,
+                prayer_enabled,
+                prayer_wake_on_lan,
 
                 media_filename: document.getElementById('cfg_media_filename').value.trim(),
                 fajr_media_filename: document.getElementById('cfg_fajr_media_filename').value.trim(),
