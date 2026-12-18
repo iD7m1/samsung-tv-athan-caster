@@ -40,12 +40,80 @@
             text-align: center;
             padding: 8px 0 4px;
         }
+        .header-top {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
         .header h1 {
             font-size: 1.55rem;
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 8px;
+        }
+        .lang-switch {
+            display: inline-flex;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 3px;
+            gap: 2px;
+        }
+        .lang-btn {
+            padding: 4px 10px;
+            border-radius: 16px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background: transparent;
+            color: var(--muted);
+            border: none;
+            cursor: pointer;
+        }
+        .lang-btn.active {
+            background: var(--primary);
+            color: #04130d;
+        }
+        [dir="rtl"] body {
+            font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", Arial, sans-serif;
+        }
+        [dir="rtl"] .card h3 {
+            text-transform: none;
+            letter-spacing: 0;
+        }
+        [dir="rtl"] .live-alert {
+            border-left: 1px solid var(--primary);
+            border-right: 4px solid var(--primary);
+        }
+        [dir="rtl"] .live-alert.warning {
+            border-left-color: var(--amber);
+            border-right-color: var(--amber);
+        }
+        [dir="rtl"] .live-alert.error {
+            border-left-color: var(--red);
+            border-right-color: var(--red);
+        }
+        [dir="rtl"] .notif-item {
+            border-left: none;
+            border-right: 3px solid var(--primary);
+        }
+        [dir="rtl"] .notif-item.warning { border-right-color: var(--amber); }
+        [dir="rtl"] .notif-item.error { border-right-color: var(--red); }
+        [dir="rtl"] .meta-pill { margin-left: 0; margin-right: 6px; }
+        [dir="rtl"] .countdown-time,
+        [dir="rtl"] .prayer-time {
+            direction: ltr;
+            unicode-bidi: isolate;
+        }
+        [dir="rtl"] input[type="url"],
+        [dir="rtl"] .tv-in-ip,
+        [dir="rtl"] .tv-in-mac,
+        [dir="rtl"] #lookupIpInput,
+        [dir="rtl"] #cfg_timezone {
+            direction: ltr;
+            text-align: left;
         }
         .pill-row {
             display: flex;
@@ -457,7 +525,13 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1>🕌 Athan Caster</h1>
+            <div class="header-top">
+                <h1 id="appTitle">🕌 Athan Caster</h1>
+                <div class="lang-switch" role="group" aria-label="Language">
+                    <button type="button" id="langBtnEn" class="lang-btn active" onclick="setLanguage('en')">EN</button>
+                    <button type="button" id="langBtnAr" class="lang-btn" onclick="setLanguage('ar')">العربية</button>
+                </div>
+            </div>
             <div class="pill-row">
                 <div id="statusBadge" class="status-badge badge-active">● Checking Status...</div>
                 <div id="sourceBadge" class="status-badge badge-info">Source: ...</div>
@@ -969,6 +1043,199 @@
         let audioCtx = null;
         let nextPrayerTarget = null;
         let serverClockOffsetMs = 0;
+        let currentLang = localStorage.getItem('athan_lang') === 'ar' ? 'ar' : 'en';
+        let lastStatusData = null;
+
+        const PRAYER_AR = {
+            Fajr: 'الفجر',
+            Dhuhr: 'الظهر',
+            Asr: 'العصر',
+            Maghrib: 'المغرب',
+            Isha: 'العشاء',
+        };
+
+        const AR_TEXT_MAP = {
+            '🕌 Athan Caster': '🕌 مُشغّل الأذان',
+            'Dashboard': 'لوحة التحكم',
+            'TV & Power': 'التلفاز والطاقة',
+            'Prayer Times': 'أوقات الصلاة',
+            'Audio & Media': 'الصوت والوسائط',
+            'Notifications': 'الإشعارات',
+            'Logs & Support': 'السجلات والدعم',
+            'Do Not Disturb (DND)': 'عدم الإزعاج (DND)',
+            '⏸ Pause 1 Hour': '⏸ إيقاف مؤقت ساعة',
+            '⏸ Pause 3 Hours': '⏸ إيقاف مؤقت 3 ساعات',
+            '⏭ Skip Next Prayer': '⏭ تخطي الصلاة القادمة',
+            '▶ Resume Active': '▶ استئناف التشغيل',
+            "Today's Prayer Schedule": 'جدول صلوات اليوم',
+            'Testing & Diagnostics': 'الاختبار والتشخيص',
+            '▶ Cast Test Athan': '▶ اختبار بث الأذان',
+            '📺 Test Wake TV': '📺 اختبار إيقاظ التلفاز',
+            '🔊 Test Volume': '🔊 اختبار الصوت',
+            '🔔 Test Notification': '🔔 اختبار الإشعار',
+            'Recent Activity & Notifications': 'النشاط والإشعارات الأخيرة',
+            'Clear': 'مسح',
+            'No notifications yet.': 'لا توجد إشعارات بعد.',
+            'Service Control': 'التحكم بالخدمة',
+            'Restart to reload settings/HTTP port, or shut down the background daemon on the host PC.': 'أعد تشغيل الخدمة لتحديث الإعدادات أو المنفذ، أو أوقف الخدمة نهائياً على الجهاز.',
+            '🔄 Restart Service': '🔄 إعادة تشغيل الخدمة',
+            '⏻ Shut Down Service': '⏻ إيقاف الخدمة',
+            '🔄 Restart Now': '🔄 إعادة التشغيل الآن',
+            '⏹ Stop Athan': '⏹ إيقاف الأذان',
+            'Find Samsung TV on Network': 'البحث عن شاشات سامسونج في الشبكة',
+            'Scan your LAN for Samsung Smart TVs or look up a specific IP to automatically fill the TV IP and MAC address.': 'ابحث في الشبكة المحلية عن شاشات سامسونج أو استعلم عبر عنوان IP لتعبئة البيانات تلقائياً.',
+            'Lookup by IP Address': 'البحث عبر عنوان IP',
+            '🔍 Lookup IP': '🔍 فحص IP',
+            '📡 Scan Network': '📡 مسح الشبكة',
+            'Configured Samsung TVs': 'شاشات سامسونج المُعدّة',
+            '➕ Add Another TV': '➕ إضافة تلفاز آخر',
+            'Cast Athan to one or multiple Samsung Smart TVs simultaneously. Each TV has its own Wake-on-LAN, standby, and volume offset settings.': 'بث الأذان إلى شاشة سامسونج واحدة أو عدة شاشات في نفس الوقت مع إعدادات مستقلة لكل شاشة.',
+            'Global Playback & Standby Timing': 'إعدادات التشغيل والانتظار العامة',
+            'Auto Resume Previous Playback': 'استئناف التشغيل السابق تلقائياً',
+            'Send KEY_PLAY after exiting DLNA player': 'إرسال زر التشغيل بعد انتهاء الأذان',
+            'Wake Timeout (seconds)': 'مهلة إيقاظ التلفاز (بالثواني)',
+            'Safety Timeout (seconds)': 'المدة القصوى للتشغيل (بالثواني)',
+            '💾 Save TV & Power Settings': '💾 حفظ إعدادات التلفاز والطاقة',
+            'Prayer Timing Source': 'مصدر أوقات الصلاة',
+            'Timing Source': 'مصدر المواقيت',
+            'Offline — adhanpy (Local Calculation)': 'بدون إنترنت — adhanpy (حساب محلي)',
+            'Online — AlAdhan API (Coordinates)': 'عبر الإنترنت — AlAdhan API (الإحداثيات)',
+            'Online — AlAdhan API (City & Country)': 'عبر الإنترنت — AlAdhan API (المدينة والدولة)',
+            'Manual Fixed Times': 'أوقات يدوية ثابتة',
+            'Asr Juristic Method (Madhab)': 'المذهب الفقهي لصلاة العصر',
+            'Offline Calculation Authority': 'هيئة الحساب المحلية',
+            'AlAdhan Authority / Method': 'هيئة الحساب (AlAdhan)',
+            'City': 'المدينة',
+            'Country': 'الدولة',
+            'Latitude': 'خط العرض',
+            'Longitude': 'خط الطول',
+            '📍 Use Browser Location': '📍 استخدام موقع المتصفح',
+            'IANA Timezone (e.g. Asia/Riyadh, Europe/London, America/New_York)': 'المنطقة الزمنية (مثال: Asia/Riyadh)',
+            'Manual Prayer Times (24-Hour HH:MM)': 'الأوقات اليدوية (بصيغة 24 ساعة)',
+            'Minute Offsets (-60 to +60 min)': 'تعديل الدقائق (من -60 إلى +60 دقيقة)',
+            'Enable Casting per Prayer': 'تفعيل بث الأذان لكل صلاة',
+            'Wake TV from Standby per Prayer': 'إيقاظ التلفاز من وضع الاستعداد لكل صلاة',
+            'Uncheck a prayer (e.g. Fajr) to only cast if the TV is already ON, without waking it from standby.': 'أزل التحديد عن أي صلاة (مثل الفجر) ليُبث الأذان فقط إذا كان التلفاز يعمل مسبقاً دون إيقاظه.',
+            '👁 Preview Times': '👁 معاينة المواقيت',
+            '💾 Save Prayer Settings': '💾 حفظ إعدادات الصلاة',
+            'Media File & Streaming': 'ملف الأذان والبث',
+            'Main Athan File': 'ملف الأذان الرئيسي',
+            'Active Main Filename': 'اسم الملف الرئيسي',
+            'Fajr Athan File (Optional)': 'ملف أذان الفجر (اختياري)',
+            'Fajr Filename (blank = use main)': 'اسم ملف الفجر (فارغ = الرئيسي)',
+            'Local HTTP Server Port (restart required if changed)': 'منفذ الخادم المحلي (يتطلب إعادة التشغيل عند تغييره)',
+            'Upload & Manage Media Files': 'رفع وإدارة ملفات الأذان',
+            'Upload a new Athan audio or video file (.mp3, .mp4, .m4a, .wav, .aac — up to 150 MB) directly from your phone or PC.': 'ارفع ملف أذان جديد (.mp3, .mp4, .m4a, .wav, .aac — حتى 150 ميجابايت) مباشرة من هاتفك أو جهازك.',
+            'Choose Audio / Video File': 'اختر ملف صوت أو فيديو',
+            '📤 Upload File': '📤 رفع الملف',
+            'TV Volume Profiles': 'مستويات صوت الأذان',
+            'Default / Test Volume (0–100)': 'مستوى الصوت الافتراضي / الاختبار (0–100)',
+            'Restore Original Volume': 'استعادة مستوى الصوت الأصلي',
+            'Revert TV volume after Athan ends': 'إرجاع مستوى صوت التلفاز بعد انتهاء الأذان',
+            'Restore Mute State': 'استعادة حالة كتم الصوت',
+            'Temporarily unmute for Athan if TV was muted, then re-mute': 'إلغاء الكتم مؤقتاً أثناء الأذان ثم إعادته بعد الانتهاء',
+            '💾 Save Audio & Media': '💾 حفظ إعدادات الصوت والوسائط',
+            'Notification Channels': 'قنوات الإشعارات',
+            'Enable Notifications': 'تفعيل الإشعارات',
+            'Master switch for all reminders and alerts': 'المفتاح الرئيسي لجميع التنبيهات والتذكيرات',
+            'Windows Desktop / Tray Toasts': 'إشعارات سطح مكتب ويندوز',
+            'Native Windows notifications via the taskbar tray icon': 'إشعارات ويندوز الأصلية عبر أيقونة شريط المهام',
+            'In-Page & Browser Alerts': 'تنبيهات المتصفح والصفحة',
+            'Enable': 'تفعيل',
+            'In-Page Alert Chime': 'نغمة التنبيه داخل الصفحة',
+            'Play a gentle chime & vibrate on your phone while this page is open': 'تشغيل نغمة هادئة واهتزاز على الهاتف أثناء فتح الصفحة',
+            'Mobile / Webhook Push (ntfy / Discord / JSON)': 'إشعارات الهاتف / Webhook (ntfy / Discord)',
+            'Recommended for Android & iPhone lock-screen push notifications': 'موصى به لإشعارات شاشة القفل على أندرويد وآيفون',
+            'Webhook Format': 'صيغة Webhook',
+            'Webhook URL': 'رابط Webhook',
+            '✨ Generate Phone ntfy Topic': '✨ إنشاء قناة ntfy للهاتف',
+            '📋 Copy Topic': '📋 نسخ القناة',
+            'Which Notifications to Receive': 'أنواع الإشعارات المستلمة',
+            'Pre-Prayer Reminder': 'تذكير قبل الصلاة',
+            'Notify before each prayer starts': 'إرسال تنبيه قبل دخول وقت الصلاة',
+            'Reminder Lead Time (minutes before prayer, 0–60)': 'مدة التذكير قبل الصلاة (بالدقائق 0–60)',
+            'Athan Started Playing': 'بدء تشغيل الأذان',
+            'Alert when Athan begins casting to TV': 'تنبيه عند بدء بث الأذان على التلفاز',
+            'Athan Finished & Restored': 'انتهاء الأذان واستعادة التلفاز',
+            'Alert after playback completes': 'تنبيه بعد اكتمال الأذان واستعادة الحالة',
+            'Prayer Skipped (DND)': 'تخطي الصلاة (عدم الإزعاج)',
+            'Alert when DND suppresses a prayer': 'تنبيه عند تخطي صلاة بسبب وضع عدم الإزعاج',
+            'TV Woke Up / Returned to Standby': 'إيقاظ التلفاز / إعادته للاستعداد',
+            'Alert on Wake-on-LAN and standby transitions': 'تنبيه عند إيقاظ التلفاز أو إطفائه بعد الأذان',
+            'Errors & API Fallbacks': 'الأخطاء والرجوع للحساب المحلي',
+            'Alert if TV is unreachable or online prayer API fails': 'تنبيه عند تعذر الوصول للتلفاز أو فشل الاتصال بواجهة المواقيت',
+            'Notify for Specific Prayers': 'تفعيل الإشعارات لصلوات محددة',
+            '🔔 Send Test Notification': '🔔 إرسال إشعار تجريبي',
+            '💾 Save Notification Settings': '💾 حفظ إعدادات الإشعارات',
+            'Application Logs': 'سجلات التطبيق',
+            'Lines to Show': 'عدد الأسطر المعروضة',
+            'Last 50 lines': 'آخر 50 سطراً',
+            'Last 150 lines': 'آخر 150 سطراً',
+            'Last 300 lines': 'آخر 300 سطر',
+            'Last 500 lines': 'آخر 500 سطر',
+            '🔄 Refresh Logs': '🔄 تحديث السجل',
+            '📥 Download Full Log': '📥 تحميل السجل الكامل',
+            '🛡️ Download Redacted Log': '🛡️ تحميل سجل مُنقّح (آمن)',
+            'Report an Issue on GitHub': 'الإبلاغ عن مشكلة على GitHub',
+            '🐛 Open GitHub Issue': '🐛 فتح بلاغ على GitHub',
+            '📋 Copy Diagnostics Markdown': '📋 نسخ تقرير التشخيص',
+            'Fajr': 'الفجر',
+            'Dhuhr': 'الظهر',
+            'Asr': 'العصر',
+            'Maghrib': 'المغرب',
+            'Isha': 'العشاء',
+        };
+
+        function tPrayer(name) {
+            return currentLang === 'ar' ? (PRAYER_AR[name] || name) : name;
+        }
+
+        function t(en, ar) {
+            return currentLang === 'ar' ? ar : en;
+        }
+
+        function applyStaticTranslations() {
+            const selectors = 'h1, h3, button, label, .toggle-label, .toggle-sub, .subnote, option';
+            document.querySelectorAll(selectors).forEach(el => {
+                if (['logMetaLine', 'uploadStatus', 'browserPermStatus', 'notificationFeed', 'ntfyHelperBox'].includes(el.id)) return;
+                if (el.classList.contains('lang-btn')) return;
+
+                if (el.classList.contains('prayer-chip')) {
+                    const textNode = Array.from(el.childNodes).find(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+                    if (textNode) {
+                        if (!el.dataset.i18nEn) el.dataset.i18nEn = textNode.textContent.trim();
+                        const enTxt = el.dataset.i18nEn;
+                        textNode.textContent = ' ' + (currentLang === 'ar' ? (AR_TEXT_MAP[enTxt] || enTxt) : enTxt);
+                    }
+                    return;
+                }
+
+                if (el.children.length > 0) return;
+                const raw = el.textContent.trim();
+                if (!el.dataset.i18nEn && AR_TEXT_MAP[raw]) {
+                    el.dataset.i18nEn = raw;
+                }
+                if (el.dataset.i18nEn) {
+                    const enTxt = el.dataset.i18nEn;
+                    el.textContent = currentLang === 'ar' ? (AR_TEXT_MAP[enTxt] || enTxt) : enTxt;
+                }
+            });
+        }
+
+        function setLanguage(lang) {
+            currentLang = lang === 'ar' ? 'ar' : 'en';
+            localStorage.setItem('athan_lang', currentLang);
+            document.documentElement.lang = currentLang;
+            document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+            document.title = t('Athan Caster Control', 'لوحة التحكم - مُشغّل الأذان');
+            document.getElementById('langBtnEn')?.classList.toggle('active', currentLang === 'en');
+            document.getElementById('langBtnAr')?.classList.toggle('active', currentLang === 'ar');
+
+            applyStaticTranslations();
+            if (typeof renderTvList === 'function' && tvListState.length) renderTvList();
+            if (lastStatusData) renderStatusData(lastStatusData);
+            tickCountdown();
+        }
 
         function formatCountdown(ms) {
             const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -983,12 +1250,16 @@
             const labelEl = document.getElementById('countdownLabel');
             if (!nextPrayerTarget || !nextPrayerTarget.epoch_ms) {
                 clockEl.textContent = '--:--:--';
+                labelEl.textContent = t('Next Prayer', 'الصلاة القادمة');
                 return;
             }
             const nowMs = Date.now() + serverClockOffsetMs;
             const diff = nextPrayerTarget.epoch_ms - nowMs;
-            const dayTag = nextPrayerTarget.tomorrow ? ' (Tomorrow)' : '';
-            labelEl.textContent = `Next: ${nextPrayerTarget.name} at ${nextPrayerTarget.time}${dayTag}`;
+            const dayTag = nextPrayerTarget.tomorrow ? t(' (Tomorrow)', ' (غداً)') : '';
+            const pName = tPrayer(nextPrayerTarget.name);
+            labelEl.textContent = currentLang === 'ar'
+                ? `الصلاة القادمة: ${pName} الساعة ${nextPrayerTarget.time}${dayTag}`
+                : `Next: ${pName} at ${nextPrayerTarget.time}${dayTag}`;
             clockEl.textContent = formatCountdown(diff);
         }
 
@@ -1284,75 +1555,88 @@
             await callApi('/api/notifications/clear', 'POST');
         }
 
+        function renderStatusData(data) {
+            lastStatusData = data;
+            const b = document.getElementById('statusBadge');
+            if (data.dnd.dnd_active) {
+                b.className = 'status-badge badge-dnd';
+                b.textContent = '⏸ ' + data.dnd.dnd_reason;
+            } else {
+                b.className = 'status-badge badge-active';
+                const tvsList = Array.isArray(data.tvs) ? data.tvs : [];
+                const enabledTvs = tvsList.filter(tv => tv.enabled !== false);
+                if (enabledTvs.length > 1) {
+                    const onCount = enabledTvs.filter(tv => tv.power_state === 'on' || tv.online).length;
+                    b.textContent = currentLang === 'ar'
+                        ? `● نشط (الشاشات: ${onCount}/${enabledTvs.length} تعمل)`
+                        : `● Active (TVs: ${onCount}/${enabledTvs.length} ON)`;
+                } else {
+                    const isOn = data.tv_power_state === 'on' || (data.tv_power_state !== 'standby' && data.tv_online);
+                    const tvState = isOn
+                        ? t('ON', 'يعمل')
+                        : (data.tv_power_state === 'standby' ? t('Standby', 'استعداد') : t('Standby/Offline', 'استعداد/غير متصل'));
+                    b.textContent = currentLang === 'ar'
+                        ? `● نشط (التلفاز: ${tvState})`
+                        : `● Active (TV: ${tvState})`;
+                }
+            }
+
+            document.getElementById('sourceBadge').textContent = t('Source: ', 'المصدر: ') + (data.active_source_label || '');
+            document.getElementById('mediaBadge').textContent = t('Media: ', 'الملف: ') + (data.active_media || '');
+
+            if (data.server_epoch_ms) {
+                serverClockOffsetMs = data.server_epoch_ms - Date.now();
+            }
+            nextPrayerTarget = data.next_prayer || null;
+            const hijriText = currentLang === 'ar' ? (data.hijri_date?.ar || data.hijri_date?.en || '') : (data.hijri_date?.en || '');
+            document.getElementById('dateLine').textContent = [data.date, hijriText].filter(Boolean).join(' · ');
+            tickCountdown();
+
+            const npBox = document.getElementById('nowPlayingBanner');
+            if (data.playback && data.playback.active) {
+                const playingTvs = (data.playback.tvs && data.playback.tvs.length) ? ' → ' + data.playback.tvs.join(', ') : '';
+                document.getElementById('nowPlayingTitle').textContent = currentLang === 'ar'
+                    ? `▶ يعمل الآن: ${tPrayer(data.playback.prayer || 'الأذان')}`
+                    : `▶ Playing Now: ${data.playback.prayer || 'Athan'}`;
+                document.getElementById('nowPlayingSub').textContent = `${t('Casting', 'بث')} ${data.playback.media || ''}${playingTvs}`;
+                npBox.style.display = 'flex';
+            } else {
+                npBox.style.display = 'none';
+            }
+
+            const list = document.getElementById('prayerList');
+            list.innerHTML = (data.prayers || []).map(p => {
+                let tag = `<span class="tag-upcoming">${t('Upcoming', 'قادم')}</span>`;
+                if (p.enabled === false) tag = `<span class="tag-passed">${t('Disabled', 'معطّل')}</span>`;
+                else if (p.is_next) tag = `<span class="tag-next">${t('NEXT', 'القادم')}</span>`;
+                else if (p.passed) tag = `<span class="tag-passed">${t('Passed', 'انتهى')}</span>`;
+                const off = p.offset ? `<span class="meta-pill">${p.offset > 0 ? '+' : ''}${p.offset}${t('m', 'د')}</span>` : '';
+                const noWol = (p.enabled !== false && p.wake_on_lan === false) ? `<span class="meta-pill">${t('No WoL', 'بدون إيقاظ')}</span>` : '';
+                const rowStyle = p.enabled === false ? 'style="opacity:0.55;"' : '';
+                return `
+                    <div class="prayer-row" ${rowStyle}>
+                        <div>
+                            <span class="prayer-name">${escapeHtml(tPrayer(p.name))}</span>
+                            <span class="meta-pill">${t('Vol:', 'الصوت:')} ${p.volume}</span>
+                            ${off}${noWol}
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <span class="prayer-time">${escapeHtml(p.time)}</span>
+                            ${tag}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            renderNotifications(data.notifications);
+            maybeFireBrowserNotifs(data.notifications, data.latest_notification_id);
+        }
+
         async function refreshStatus() {
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
-
-                const b = document.getElementById('statusBadge');
-                if (data.dnd.dnd_active) {
-                    b.className = 'status-badge badge-dnd';
-                    b.textContent = '⏸ ' + data.dnd.dnd_reason;
-                } else {
-                    b.className = 'status-badge badge-active';
-                    const tvsList = Array.isArray(data.tvs) ? data.tvs : [];
-                    const enabledTvs = tvsList.filter(t => t.enabled !== false);
-                    if (enabledTvs.length > 1) {
-                        const onCount = enabledTvs.filter(t => t.power_state === 'on' || t.online).length;
-                        b.textContent = `● Active (TVs: ${onCount}/${enabledTvs.length} ON)`;
-                    } else {
-                        const tvState = data.tv_power_state === 'on' ? 'ON' : (data.tv_power_state === 'standby' ? 'Standby' : (data.tv_online ? 'ON' : 'Standby/Offline'));
-                        b.textContent = '● Active (TV: ' + tvState + ')';
-                    }
-                }
-
-                document.getElementById('sourceBadge').textContent = 'Source: ' + (data.active_source_label || '');
-                document.getElementById('mediaBadge').textContent = 'Media: ' + (data.active_media || '');
-
-                if (data.server_epoch_ms) {
-                    serverClockOffsetMs = data.server_epoch_ms - Date.now();
-                }
-                nextPrayerTarget = data.next_prayer || null;
-                const hijriText = data.hijri_date?.en || '';
-                document.getElementById('dateLine').textContent = [data.date, hijriText].filter(Boolean).join(' · ');
-                tickCountdown();
-
-                const npBox = document.getElementById('nowPlayingBanner');
-                if (data.playback && data.playback.active) {
-                    const playingTvs = (data.playback.tvs && data.playback.tvs.length) ? ' → ' + data.playback.tvs.join(', ') : '';
-                    document.getElementById('nowPlayingTitle').textContent = `▶ Playing Now: ${data.playback.prayer || 'Athan'}`;
-                    document.getElementById('nowPlayingSub').textContent = `Casting ${data.playback.media || ''}${playingTvs}`;
-                    npBox.style.display = 'flex';
-                } else {
-                    npBox.style.display = 'none';
-                }
-
-                const list = document.getElementById('prayerList');
-                list.innerHTML = (data.prayers || []).map(p => {
-                    let tag = '<span class="tag-upcoming">Upcoming</span>';
-                    if (p.enabled === false) tag = '<span class="tag-passed">Disabled</span>';
-                    else if (p.is_next) tag = '<span class="tag-next">NEXT</span>';
-                    else if (p.passed) tag = '<span class="tag-passed">Passed</span>';
-                    const off = p.offset ? `<span class="meta-pill">${p.offset > 0 ? '+' : ''}${p.offset}m</span>` : '';
-                    const noWol = (p.enabled !== false && p.wake_on_lan === false) ? '<span class="meta-pill">No WoL</span>' : '';
-                    const rowStyle = p.enabled === false ? 'style="opacity:0.55;"' : '';
-                    return `
-                        <div class="prayer-row" ${rowStyle}>
-                            <div>
-                                <span class="prayer-name">${escapeHtml(p.name)}</span>
-                                <span class="meta-pill">Vol: ${p.volume}</span>
-                                ${off}${noWol}
-                            </div>
-                            <div style="display:flex; align-items:center; gap:10px;">
-                                <span class="prayer-time">${escapeHtml(p.time)}</span>
-                                ${tag}
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-
-                renderNotifications(data.notifications);
-                maybeFireBrowserNotifs(data.notifications, data.latest_notification_id);
+                renderStatusData(data);
             } catch (e) {
                 console.error(e);
             }
@@ -1758,7 +2042,7 @@
             const canRemove = tvListState.length > 1;
             container.innerHTML = tvListState.map((tv, idx) => {
                 const safeId = escapeHtml(tv.id || ('tv-' + (idx + 1)));
-                const primaryPill = idx === 0 ? '<span class="meta-pill" style="color:var(--primary);">Primary</span>' : '';
+                const primaryPill = idx === 0 ? `<span class="meta-pill" style="color:var(--primary);">${t('Primary', 'رئيسي')}</span>` : '';
                 const removeBtn = canRemove ? `<button class="btn-red btn-sm" type="button" onclick="removeTvEntry(${idx})">🗑</button>` : '';
                 return `
                     <div class="tv-item-card" data-tv-id="${safeId}">
@@ -1766,52 +2050,52 @@
                             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                                 <label class="prayer-chip" style="padding:4px 9px;">
                                     <input type="checkbox" class="tv-in-enabled" ${tv.enabled !== false ? 'checked' : ''}>
-                                    <span>Enabled</span>
+                                    <span>${t('Enabled', 'مفعّل')}</span>
                                 </label>
                                 ${primaryPill}
                             </div>
                             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                                <button class="btn-blue btn-sm" type="button" onclick="callApi('/api/test?action=cast&tv_id=${encodeURIComponent(tv.id)}')">▶ Cast</button>
-                                <button class="btn-slate btn-sm" type="button" onclick="callApi('/api/test?action=wake&tv_id=${encodeURIComponent(tv.id)}')">📺 Wake</button>
-                                <button class="btn-slate btn-sm" type="button" onclick="callApi('/api/test?action=volume&tv_id=${encodeURIComponent(tv.id)}')">🔊 Vol</button>
+                                <button class="btn-blue btn-sm" type="button" onclick="callApi('/api/test?action=cast&tv_id=${encodeURIComponent(tv.id)}')">▶ ${t('Cast', 'بث')}</button>
+                                <button class="btn-slate btn-sm" type="button" onclick="callApi('/api/test?action=wake&tv_id=${encodeURIComponent(tv.id)}')">📺 ${t('Wake', 'إيقاظ')}</button>
+                                <button class="btn-slate btn-sm" type="button" onclick="callApi('/api/test?action=volume&tv_id=${encodeURIComponent(tv.id)}')">🔊 ${t('Vol', 'صوت')}</button>
                                 ${removeBtn}
                             </div>
                         </div>
                         <div class="grid-2">
                             <div class="field">
-                                <label>TV Name</label>
-                                <input type="text" class="tv-in-name" value="${escapeHtml(tv.name || '')}" placeholder="e.g. Living Room TV">
+                                <label>${t('TV Name', 'اسم التلفاز')}</label>
+                                <input type="text" class="tv-in-name" value="${escapeHtml(tv.name || '')}" placeholder="${t('e.g. Living Room TV', 'مثال: تلفاز الصالة')}">
                             </div>
                             <div class="field">
-                                <label>Volume Offset (-30 to +30)</label>
+                                <label>${t('Volume Offset (-30 to +30)', 'فرق مستوى الصوت (-30 إلى +30)')}</label>
                                 <input type="number" class="tv-in-voloff" min="-30" max="30" value="${Number(tv.volume_offset || 0)}">
                             </div>
                             <div class="field">
-                                <label>TV IP Address</label>
+                                <label>${t('TV IP Address', 'عنوان IP للتلفاز')}</label>
                                 <input type="text" class="tv-in-ip" value="${escapeHtml(tv.ip || '')}" placeholder="192.168.1.100">
                             </div>
                             <div class="field">
-                                <label>TV MAC Address (Wake-on-LAN)</label>
+                                <label>${t('TV MAC Address (Wake-on-LAN)', 'عنوان MAC للتلفاز (Wake-on-LAN)')}</label>
                                 <input type="text" class="tv-in-mac" value="${escapeHtml(tv.mac || '')}" placeholder="AA:BB:CC:DD:EE:FF">
                             </div>
                         </div>
                         <div class="toggle-row">
                             <div>
-                                <span class="toggle-label">Wake-on-LAN</span>
-                                <span class="toggle-sub">Automatically wake this TV from standby</span>
+                                <span class="toggle-label">${t('Wake-on-LAN', 'الإيقاظ عبر الشبكة (Wake-on-LAN)')}</span>
+                                <span class="toggle-sub">${t('Automatically wake this TV from standby', 'إيقاظ هذا التلفاز تلقائياً من وضع الاستعداد')}</span>
                             </div>
                             <input type="checkbox" class="tv-in-wol" ${tv.wake_on_lan !== false ? 'checked' : ''}>
                         </div>
                         <div class="toggle-row">
                             <div>
-                                <span class="toggle-label">Turn TV Off After Athan (if woken)</span>
-                                <span class="toggle-sub">Return this TV to standby when playback ends</span>
+                                <span class="toggle-label">${t('Turn TV Off After Athan (if woken)', 'إطفاء التلفاز بعد الأذان (إذا تم إيقاظه)')}</span>
+                                <span class="toggle-sub">${t('Return this TV to standby when playback ends', 'إرجاع التلفاز لوضع الاستعداد بعد انتهاء الأذان')}</span>
                             </div>
                             <input type="checkbox" class="tv-in-turnoff" ${tv.turn_off_if_woken !== false ? 'checked' : ''}>
                         </div>
                         <div class="field" style="margin-top:8px;">
-                            <label>Fallback HDMI Key (optional, e.g. KEY_HDMI1)</label>
-                            <input type="text" class="tv-in-hdmi" value="${escapeHtml(tv.fallback_hdmi_key || '')}" placeholder="Leave blank to use KEY_RETURN">
+                            <label>${t('Fallback HDMI Key (optional, e.g. KEY_HDMI1)', 'زر HDMI البديل (اختياري، مثال KEY_HDMI1)')}</label>
+                            <input type="text" class="tv-in-hdmi" value="${escapeHtml(tv.fallback_hdmi_key || '')}" placeholder="${t('Leave blank to use KEY_RETURN', 'اتركه فارغاً لاستخدام KEY_RETURN')}">
                         </div>
                     </div>
                 `;
@@ -2017,6 +2301,7 @@
 
         registerServiceWorker();
         updateBrowserPermLabel();
+        setLanguage(currentLang);
         document.getElementById('notif_webhook_url').addEventListener('input', updateNtfyHelper);
         document.getElementById('notif_webhook_format').addEventListener('change', updateNtfyHelper);
         loadConfig().then(refreshStatus);
