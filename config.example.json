@@ -1,6 +1,19 @@
 {
   "tv_ip": "192.168.1.100",
   "tv_mac": "AA:BB:CC:DD:EE:FF",
+  "tvs": [
+    {
+      "id": "tv-1",
+      "name": "Living Room TV",
+      "ip": "192.168.1.100",
+      "mac": "AA:BB:CC:DD:EE:FF",
+      "enabled": true,
+      "wake_on_lan": true,
+      "turn_off_if_woken": true,
+      "volume_offset": 0,
+      "fallback_hdmi_key": ""
+    }
+  ],
   "media_filename": "athan.mp3",
   "fajr_media_filename": "",
   "http_port": 8089,

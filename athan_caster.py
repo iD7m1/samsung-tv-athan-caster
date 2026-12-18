@@ -92,6 +92,7 @@ ALADHAN_METHOD_IDS = {m["id"] for m in ALADHAN_METHODS}
 DEFAULT_CONFIG: dict[str, Any] = {
     "tv_ip": "192.168.1.100",
     "tv_mac": "",
+    "tvs": [],
     "media_filename": "athan.mp3",
     "fajr_media_filename": "",
     "http_port": 8089,
@@ -180,8 +181,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 _playback_lock = threading.Lock()
 _playback_state_lock = threading.Lock()
 _stop_playback_event = threading.Event()
-_playback_state: dict[str, Any] = {"active": False, "prayer": None, "media": None, "started_at": None}
-_cached_upnp_device = None
+_playback_state: dict[str, Any] = {"active": False, "prayer": None, "media": None, "tvs": [], "started_at": None}
+_upnp_cache_lock = threading.Lock()
+_cached_upnp_devices: dict[str, Any] = {}
 _today_schedule_cache: dict[str, datetime.datetime] = {}
 _hijri_date_cache: dict[str, str] = {}
 _active_source_label = "Offline (adhanpy)"
@@ -192,14 +194,20 @@ _startup_args: list[str] = []
 
 def get_playback_state() -> dict[str, Any]:
     with _playback_state_lock:
-        return dict(_playback_state)
+        return copy.deepcopy(_playback_state)
 
 
-def set_playback_state(active: bool, prayer: str | None = None, media: str | None = None) -> None:
+def set_playback_state(
+    active: bool,
+    prayer: str | None = None,
+    media: str | None = None,
+    tvs: list[str] | None = None,
+) -> None:
     with _playback_state_lock:
         _playback_state["active"] = active
         _playback_state["prayer"] = prayer if active else None
         _playback_state["media"] = media if active else None
+        _playback_state["tvs"] = list(tvs) if (active and tvs) else []
         _playback_state["started_at"] = int(time.time() * 1000) if active else None
 
 
@@ -313,7 +321,32 @@ class ConfigManager:
             else:
                 self._config = copy.deepcopy(DEFAULT_CONFIG)
                 self._save_locked()
+            self._ensure_tvs_locked()
             return copy.deepcopy(self._config)
+
+    def _ensure_tvs_locked(self) -> None:
+        """Guarantees self._config['tvs'] always has at least one TV, migrating single-TV configs seamlessly."""
+        raw_tvs = self._config.get("tvs")
+        if not isinstance(raw_tvs, list) or not raw_tvs:
+            self._config["tvs"] = [{
+                "id": "tv-1",
+                "name": "Primary TV",
+                "ip": str(self._config.get("tv_ip") or "192.168.1.100").strip(),
+                "mac": str(self._config.get("tv_mac") or "").strip(),
+                "enabled": True,
+                "wake_on_lan": _as_bool(self._config.get("wake_on_lan", True)),
+                "turn_off_if_woken": _as_bool(self._config.get("turn_off_if_woken", True)),
+                "volume_offset": 0,
+                "fallback_hdmi_key": str(self._config.get("fallback_hdmi_key") or "").strip(),
+            }]
+        else:
+            primary = raw_tvs[0]
+            if isinstance(primary, dict):
+                self._config["tv_ip"] = str(primary.get("ip") or self._config.get("tv_ip") or "192.168.1.100").strip()
+                self._config["tv_mac"] = str(primary.get("mac") or "").strip()
+                self._config["wake_on_lan"] = _as_bool(primary.get("wake_on_lan", self._config.get("wake_on_lan", True)))
+                self._config["turn_off_if_woken"] = _as_bool(primary.get("turn_off_if_woken", self._config.get("turn_off_if_woken", True)))
+                self._config["fallback_hdmi_key"] = str(primary.get("fallback_hdmi_key") or "").strip()
 
     def _save_locked(self) -> None:
         tmp_path = f"{self.path}.tmp"
@@ -341,13 +374,64 @@ class ConfigManager:
         """Validates and normalizes a full config dictionary."""
         cfg = _deep_merge(DEFAULT_CONFIG, candidate)
 
-        # TV & Media
-        tv_ip = str(cfg.get("tv_ip", "")).strip()
-        if not tv_ip or not re.fullmatch(r"[A-Za-z0-9.\-:]+", tv_ip):
-            raise ValueError("Invalid TV IP or hostname.")
-        cfg["tv_ip"] = tv_ip
+        # TV & Multi-TV list
+        raw_tvs = cfg.get("tvs")
+        normalized_tvs: list[dict[str, Any]] = []
+        if isinstance(raw_tvs, list) and len(raw_tvs) > 0:
+            used_ids: set[str] = set()
+            for idx, item in enumerate(raw_tvs, start=1):
+                if not isinstance(item, dict):
+                    raise ValueError(f"TV #{idx} must be an object.")
+                raw_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(item.get("id") or f"tv-{idx}").strip()) or f"tv-{idx}"
+                while raw_id in used_ids:
+                    raw_id = f"tv-{len(used_ids) + 1}"
+                used_ids.add(raw_id)
 
-        cfg["tv_mac"] = _normalize_mac(str(cfg.get("tv_mac", "")))
+                t_ip = str(item.get("ip") or "").strip()
+                if not t_ip or not re.fullmatch(r"[A-Za-z0-9.\-:]+", t_ip):
+                    raise ValueError(f"Invalid IP or hostname for TV #{idx}.")
+                t_mac = _normalize_mac(str(item.get("mac") or ""))
+                t_name = str(item.get("name") or "").strip() or ("Primary TV" if idx == 1 else f"TV #{idx}")
+                t_vol_offset = _validate_int_range(item.get("volume_offset", 0), f"{t_name} volume offset", -30, 30)
+                normalized_tvs.append({
+                    "id": raw_id,
+                    "name": t_name[:40],
+                    "ip": t_ip,
+                    "mac": t_mac,
+                    "enabled": _as_bool(item.get("enabled", True)),
+                    "wake_on_lan": _as_bool(item.get("wake_on_lan", True)),
+                    "turn_off_if_woken": _as_bool(item.get("turn_off_if_woken", True)),
+                    "volume_offset": t_vol_offset,
+                    "fallback_hdmi_key": str(item.get("fallback_hdmi_key") or "").strip(),
+                })
+            cfg["tvs"] = normalized_tvs
+            # Keep legacy top-level fields synced with primary TV
+            primary = normalized_tvs[0]
+            cfg["tv_ip"] = primary["ip"]
+            cfg["tv_mac"] = primary["mac"]
+            cfg["wake_on_lan"] = primary["wake_on_lan"]
+            cfg["turn_off_if_woken"] = primary["turn_off_if_woken"]
+            cfg["fallback_hdmi_key"] = primary["fallback_hdmi_key"]
+        else:
+            tv_ip = str(cfg.get("tv_ip", "")).strip()
+            if not tv_ip or not re.fullmatch(r"[A-Za-z0-9.\-:]+", tv_ip):
+                raise ValueError("Invalid TV IP or hostname.")
+            cfg["tv_ip"] = tv_ip
+            cfg["tv_mac"] = _normalize_mac(str(cfg.get("tv_mac", "")))
+            cfg["wake_on_lan"] = _as_bool(cfg.get("wake_on_lan"))
+            cfg["turn_off_if_woken"] = _as_bool(cfg.get("turn_off_if_woken"))
+            cfg["fallback_hdmi_key"] = str(cfg.get("fallback_hdmi_key") or "").strip()
+            cfg["tvs"] = [{
+                "id": "tv-1",
+                "name": "Primary TV",
+                "ip": cfg["tv_ip"],
+                "mac": cfg["tv_mac"],
+                "enabled": True,
+                "wake_on_lan": cfg["wake_on_lan"],
+                "turn_off_if_woken": cfg["turn_off_if_woken"],
+                "volume_offset": 0,
+                "fallback_hdmi_key": cfg["fallback_hdmi_key"],
+            }]
 
         media_name = os.path.basename(str(cfg.get("media_filename", "")).strip())
         if not media_name:
@@ -358,8 +442,6 @@ class ConfigManager:
         cfg["fajr_media_filename"] = fajr_media
 
         cfg["http_port"] = _validate_int_range(cfg.get("http_port"), "HTTP Port", 1024, 65535)
-        cfg["wake_on_lan"] = _as_bool(cfg.get("wake_on_lan"))
-        cfg["turn_off_if_woken"] = _as_bool(cfg.get("turn_off_if_woken"))
         cfg["wake_timeout_sec"] = _validate_int_range(cfg.get("wake_timeout_sec"), "Wake timeout", 5, 120)
 
         # Volumes & Audio
@@ -378,7 +460,6 @@ class ConfigManager:
         cfg["max_athan_duration_sec"] = _validate_int_range(
             cfg.get("max_athan_duration_sec"), "Max Athan duration", 30, 1800
         )
-        cfg["fallback_hdmi_key"] = str(cfg.get("fallback_hdmi_key") or "").strip()
 
         # Coordinates & Timezone
         cfg["latitude"] = _validate_float_range(cfg.get("latitude"), "Latitude", -90.0, 90.0)
@@ -471,6 +552,20 @@ class ConfigManager:
         with self._lock:
             old_cfg = copy.deepcopy(self._config)
             merged = _deep_merge(old_cfg, payload)
+            # If a legacy client updated top-level tv_ip/tv_mac without sending tvs, sync primary TV
+            if "tvs" not in payload and any(k in payload for k in ("tv_ip", "tv_mac", "wake_on_lan", "turn_off_if_woken", "fallback_hdmi_key")):
+                tvs = merged.get("tvs") or []
+                if tvs and isinstance(tvs[0], dict):
+                    if "tv_ip" in payload:
+                        tvs[0]["ip"] = payload["tv_ip"]
+                    if "tv_mac" in payload:
+                        tvs[0]["mac"] = payload["tv_mac"]
+                    if "wake_on_lan" in payload:
+                        tvs[0]["wake_on_lan"] = payload["wake_on_lan"]
+                    if "turn_off_if_woken" in payload:
+                        tvs[0]["turn_off_if_woken"] = payload["turn_off_if_woken"]
+                    if "fallback_hdmi_key" in payload:
+                        tvs[0]["fallback_hdmi_key"] = payload["fallback_hdmi_key"]
             validated = self.validate_candidate(merged)
 
             changed = [k for k in validated if validated[k] != old_cfg.get(k)]
@@ -794,9 +889,9 @@ def prevent_windows_sleep():
             logger.warning(f"[-] Could not set Windows execution state: {e}")
 
 
-def get_local_ip() -> str:
-    """Detects the PC's local LAN IP address that routes to the TV."""
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
+def get_local_ip(target_ip: str | None = None) -> str:
+    """Detects the PC's local LAN IP address that routes to the target TV."""
+    tv_ip = target_ip or config_manager.get("tv_ip", "192.168.1.100")
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((tv_ip, 80))
@@ -805,7 +900,35 @@ def get_local_ip() -> str:
         return "127.0.0.1"
 
 
-def send_wake_on_lan(mac_address: str, count: int = 5):
+def get_configured_tvs(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Returns normalized list of configured TVs (always at least 1)."""
+    c = cfg if cfg is not None else config_manager.get_all()
+    tvs = c.get("tvs")
+    if isinstance(tvs, list) and tvs:
+        return tvs
+    return [{
+        "id": "tv-1",
+        "name": "Primary TV",
+        "ip": c.get("tv_ip", "192.168.1.100"),
+        "mac": c.get("tv_mac", ""),
+        "enabled": True,
+        "wake_on_lan": c.get("wake_on_lan", True),
+        "turn_off_if_woken": c.get("turn_off_if_woken", True),
+        "volume_offset": 0,
+        "fallback_hdmi_key": c.get("fallback_hdmi_key", ""),
+    }]
+
+
+def get_tv_token_file(tv_cfg: dict[str, Any], is_primary: bool = False) -> str:
+    """Uses tv_token.txt for the primary TV (zero re-pairing), and per-ID token files for secondary TVs."""
+    tv_id = str(tv_cfg.get("id") or "tv-1")
+    if is_primary or tv_id == "tv-1":
+        return TOKEN_FILE
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", tv_id)
+    return os.path.join(BASE_DIR, f"tv_token_{safe_id}.txt")
+
+
+def send_wake_on_lan(mac_address: str, count: int = 5, tv_ip: str | None = None):
     """Sends Wake-on-LAN magic packets across multiple broadcast targets and local adapters."""
     if not mac_address:
         return
@@ -814,9 +937,9 @@ def send_wake_on_lan(mac_address: str, count: int = 5):
         logger.warning(f"[-] Invalid MAC address for WoL: {mac_address}")
         return
 
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
+    target_tv_ip = tv_ip or config_manager.get("tv_ip", "192.168.1.100")
     magic = bytes.fromhex("FF" * 6 + clean_mac * 16)
-    local_ip = get_local_ip()
+    local_ip = get_local_ip(target_tv_ip)
 
     ip_parts = local_ip.split(".")
     subnet_broadcast = f"{ip_parts[0]}.{ip_parts[1]}.{ip_parts[2]}.255" if len(ip_parts) == 4 else "255.255.255.255"
@@ -826,8 +949,8 @@ def send_wake_on_lan(mac_address: str, count: int = 5):
         (subnet_broadcast, 7),
         ("255.255.255.255", 9),
         ("255.255.255.255", 7),
-        (tv_ip, 9),
-        (tv_ip, 7),
+        (target_tv_ip, 9),
+        (target_tv_ip, 7),
     ]
 
     for _ in range(count):
@@ -848,69 +971,79 @@ def send_wake_on_lan(mac_address: str, count: int = 5):
             logger.warning(f"[-] Error sending WoL packet: {e}")
         time.sleep(0.12)
 
-    logger.info(f"[+] Sent Wake-on-LAN packets (targets: {subnet_broadcast}, 255.255.255.255, {tv_ip}) to {mac_address}.")
+    logger.info(f"[+] Sent Wake-on-LAN packets (targets: {subnet_broadcast}, 255.255.255.255, {target_tv_ip}) to {mac_address}.")
 
 
-def get_tv_power_state(timeout: float = 1.5) -> str:
+def get_tv_power_state(timeout: float = 1.5, tv_ip: str | None = None) -> str:
     """Returns 'on', 'standby', or 'offline' via Samsung REST API."""
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
+    target_ip = tv_ip or config_manager.get("tv_ip", "192.168.1.100")
     try:
         from samsungtvws.rest import SamsungTVRest
-        info = SamsungTVRest(tv_ip, timeout=timeout).rest_device_info()
+        info = SamsungTVRest(target_ip, timeout=timeout).rest_device_info()
         return info.get("device", {}).get("PowerState", "on")
     except Exception:
         return "offline"
 
 
-def is_tv_online(timeout: float = 0.8) -> bool:
+def is_tv_online(timeout: float = 0.8, tv_ip: str | None = None) -> bool:
     """Tests if the TV remote service (port 8002 or 8001) is currently accepting connections."""
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
+    target_ip = tv_ip or config_manager.get("tv_ip", "192.168.1.100")
     for port in (8002, 8001):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.settimeout(timeout)
-                s.connect((tv_ip, port))
+                s.connect((target_ip, port))
                 return True
         except OSError:
             pass
     return False
 
 
-def get_tv_ws() -> SamsungTVWS:
+def get_tv_ws(tv_ip: str | None = None, token_file: str | None = None) -> SamsungTVWS:
     """Returns an authenticated SamsungTVWS instance with a 5s connection timeout."""
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
+    target_ip = tv_ip or config_manager.get("tv_ip", "192.168.1.100")
     return SamsungTVWS(
-        host=tv_ip,
+        host=target_ip,
         port=8002,
-        token_file=TOKEN_FILE,
+        token_file=token_file or TOKEN_FILE,
         name="AthanCasterPC",
         timeout=5,
     )
 
 
-def get_tv_upnp_services():
-    """Discovers and caches the Samsung TV's UPnP AVTransport and RenderingControl services."""
-    global _cached_upnp_device
-    tv_ip = config_manager.get("tv_ip", "192.168.1.100")
-    if _cached_upnp_device:
-        try:
-            if tv_ip in getattr(_cached_upnp_device, "location", ""):
-                av = getattr(_cached_upnp_device, "AVTransport", None)
-                rc = getattr(_cached_upnp_device, "RenderingControl", None)
-                if av:
-                    return av, rc
-            _cached_upnp_device = None
-        except Exception:
-            _cached_upnp_device = None
+def get_tv_upnp_services(tv_ip: str | None = None):
+    """Discovers and caches Samsung TV UPnP AVTransport and RenderingControl services per IP."""
+    target_ip = tv_ip or config_manager.get("tv_ip", "192.168.1.100")
+    with _upnp_cache_lock:
+        cached = _cached_upnp_devices.get(target_ip)
+        if cached:
+            try:
+                if target_ip in getattr(cached, "location", ""):
+                    av = getattr(cached, "AVTransport", None)
+                    rc = getattr(cached, "RenderingControl", None)
+                    if av:
+                        return av, rc
+                _cached_upnp_devices.pop(target_ip, None)
+            except Exception:
+                _cached_upnp_devices.pop(target_ip, None)
 
     try:
         devices = upnpclient.discover(timeout=5)
-        for dev in devices:
-            if tv_ip in dev.location and hasattr(dev, "AVTransport"):
-                _cached_upnp_device = dev
-                return dev.AVTransport, getattr(dev, "RenderingControl", None)
+        matched_dev = None
+        with _upnp_cache_lock:
+            for dev in devices:
+                if hasattr(dev, "AVTransport"):
+                    loc = getattr(dev, "location", "")
+                    m = re.search(r"https?://([^:/]+)", loc)
+                    if m:
+                        _cached_upnp_devices[m.group(1)] = dev
+                    if target_ip in loc:
+                        _cached_upnp_devices[target_ip] = dev
+                        matched_dev = dev
+        if matched_dev is not None:
+            return matched_dev.AVTransport, getattr(matched_dev, "RenderingControl", None)
     except Exception as e:
-        logger.warning(f"[-] UPnP discovery error: {e}")
+        logger.warning(f"[-] UPnP discovery error ({target_ip}): {e}")
 
     return None, None
 
@@ -1416,12 +1549,12 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
 
         # 1. Save Configuration
         if url.path == "/api/config":
-            global _cached_upnp_device
             try:
                 body = self._read_json_body()
                 updated, changed, restart_required = config_manager.validate_and_update(body)
-                if "tv_ip" in changed:
-                    _cached_upnp_device = None
+                if "tv_ip" in changed or "tvs" in changed:
+                    with _upnp_cache_lock:
+                        _cached_upnp_devices.clear()
 
                 reschedule_keys = {
                     "latitude", "longitude", "timezone", "prayer_source",
@@ -1649,16 +1782,32 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
         if url.path == "/api/test":
             msg = "Action unknown"
             extra = {}
+            tv_id = (params.get("tv_id", [""])[0] or "").strip() or None
+            tvs = get_configured_tvs()
+            selected_tv = next((t for t in tvs if t.get("id") == tv_id), None) if tv_id else None
+
             if action == "cast":
-                threading.Thread(target=trigger_athan, args=("Web Test",), daemon=True).start()
-                msg = "Triggered test cast to TV"
+                threading.Thread(target=trigger_athan, args=("Web Test", tv_id), daemon=True).start()
+                target_label = selected_tv["name"] if selected_tv else ("all enabled TVs" if len(tvs) > 1 else "TV")
+                msg = f"Triggered test cast to {target_label}"
             elif action == "wake":
-                mac = config_manager.get("tv_mac", "")
-                threading.Thread(target=send_wake_on_lan, args=(mac, 8), daemon=True).start()
-                msg = f"Sent WoL burst to {mac or '(no MAC configured)'}"
+                if selected_tv:
+                    targets = [selected_tv]
+                else:
+                    targets = [t for t in tvs if t.get("enabled", True)] or tvs[:1]
+                sent_macs = []
+                for t in targets:
+                    if t.get("mac"):
+                        threading.Thread(
+                            target=send_wake_on_lan,
+                            args=(t["mac"], 8, t.get("ip")),
+                            daemon=True,
+                        ).start()
+                        sent_macs.append(f"{t.get('name', 'TV')} ({t['mac']})")
+                msg = f"Sent WoL burst to {', '.join(sent_macs)}" if sent_macs else "No MAC address configured"
             elif action == "volume":
-                threading.Thread(target=test_volume_upnp, daemon=True).start()
-                msg = "Adjusting TV volume via UPnP"
+                threading.Thread(target=test_volume_upnp, args=(tv_id,), daemon=True).start()
+                msg = f"Adjusting volume via UPnP ({selected_tv['name']})" if selected_tv else "Adjusting TV volume via UPnP"
             elif action == "notify":
                 entry = notification_manager.notify(
                     event_type="athan_started",
@@ -1780,8 +1929,29 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                     "tomorrow": True,
                 }
 
-            power_state = get_tv_power_state(timeout=0.5)
-            tv_online = power_state == "on" or (power_state == "offline" and is_tv_online(0.35))
+            tvs_cfg = get_configured_tvs(cfg)
+
+            def _probe_tv_status(tv_item: dict[str, Any]) -> dict[str, Any]:
+                t_ip = tv_item.get("ip", "")
+                p_state = get_tv_power_state(timeout=0.45, tv_ip=t_ip)
+                online = p_state == "on" or (p_state == "offline" and is_tv_online(0.3, tv_ip=t_ip))
+                return {
+                    "id": tv_item.get("id", "tv-1"),
+                    "name": tv_item.get("name", "Primary TV"),
+                    "ip": t_ip,
+                    "enabled": bool(tv_item.get("enabled", True)),
+                    "power_state": p_state,
+                    "online": online,
+                }
+
+            if len(tvs_cfg) == 1:
+                tv_statuses = [_probe_tv_status(tvs_cfg[0])]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(tvs_cfg))) as pool:
+                    tv_statuses = list(pool.map(_probe_tv_status, tvs_cfg))
+
+            power_state = tv_statuses[0]["power_state"]
+            tv_online = tv_statuses[0]["online"]
             active_media, _ = resolve_media_file()
             hijri = _hijri_date_cache or compute_hijri_date(now.date())
 
@@ -1789,6 +1959,7 @@ class DLNARangeRequestHandler(SimpleHTTPRequestHandler):
                 "dnd": dnd_manager.get_status_dict(),
                 "tv_online": tv_online,
                 "tv_power_state": power_state,
+                "tvs": tv_statuses,
                 "now": now.strftime("%H:%M:%S"),
                 "date": str(now.date()),
                 "hijri_date": hijri,
@@ -2070,33 +2241,38 @@ def start_media_server(directory: str, port: int):
 
 
 # ================= PLAYBACK & RESTORATION =================
-def turn_off_tv(max_attempts: int = 3) -> bool:
-    """Turns the TV off to standby and verifies that PowerState is no longer 'on'."""
+def turn_off_tv(
+    max_attempts: int = 3,
+    tv_ip: str | None = None,
+    token_file: str | None = None,
+    tv_label: str = "TV",
+) -> bool:
+    """Turns a TV off to standby and verifies that PowerState is no longer 'on'."""
     for attempt in range(1, max_attempts + 1):
-        power_state = get_tv_power_state()
+        power_state = get_tv_power_state(tv_ip=tv_ip)
         if power_state != "on":
-            logger.info(f"[+] Confirmed TV is in standby/offline (PowerState: {power_state}).")
+            logger.info(f"[+] [{tv_label}] Confirmed TV is in standby/offline (PowerState: {power_state}).")
             return True
 
-        logger.info(f"[*] Turning TV off back to standby (attempt {attempt}/{max_attempts})...")
+        logger.info(f"[*] [{tv_label}] Turning TV off back to standby (attempt {attempt}/{max_attempts})...")
         try:
-            tv = get_tv_ws()
+            tv = get_tv_ws(tv_ip=tv_ip, token_file=token_file)
             tv.send_key("KEY_POWER")
             try:
                 tv.close()
             except Exception:
                 pass
         except Exception as e:
-            logger.warning(f"[-] WebSocket KEY_POWER attempt {attempt} failed: {e}")
+            logger.warning(f"[-] [{tv_label}] WebSocket KEY_POWER attempt {attempt} failed: {e}")
 
         time.sleep(3.5)
 
-    final_state = get_tv_power_state()
+    final_state = get_tv_power_state(tv_ip=tv_ip)
     if final_state != "on":
-        logger.info(f"[+] Confirmed TV is in standby/offline (PowerState: {final_state}).")
+        logger.info(f"[+] [{tv_label}] Confirmed TV is in standby/offline (PowerState: {final_state}).")
         return True
 
-    logger.warning(f"[-] TV still reports PowerState='{final_state}' after {max_attempts} power-off attempts.")
+    logger.warning(f"[-] [{tv_label}] TV still reports PowerState='{final_state}' after {max_attempts} power-off attempts.")
     return False
 
 
@@ -2108,154 +2284,362 @@ def wait_for_completion_and_restore(
     target_volume=None,
     was_tv_sleeping=False,
     prayer_name="Prayer",
+    tv_cfg: dict[str, Any] | None = None,
+    is_primary: bool = True,
 ):
-    """Polls UPnP transport state; applies volume once casting starts, then restores state when finished."""
-    global _cached_upnp_device
+    """Polls UPnP transport state for a single TV; applies volume on PLAYING, then restores state."""
     cfg = config_manager.get_all()
+    tv_item = tv_cfg or get_configured_tvs(cfg)[0]
+    tv_ip = tv_item["ip"]
+    tv_label = tv_item.get("name") or "TV"
+    token_file = get_tv_token_file(tv_item, is_primary=is_primary)
+
     max_duration = cfg.get("max_athan_duration_sec", 240)
     restore_volume = cfg.get("restore_volume", True)
     restore_mute = cfg.get("restore_mute", True)
-    turn_off_if_woken = cfg.get("turn_off_if_woken", True)
-    fallback_hdmi_key = cfg.get("fallback_hdmi_key") or ""
+    turn_off_if_woken = bool(tv_item.get("turn_off_if_woken", cfg.get("turn_off_if_woken", True)))
+    fallback_hdmi_key = tv_item.get("fallback_hdmi_key") or ""
     auto_resume = cfg.get("auto_resume_playback", False)
 
     volume_changed = False
     mute_changed = False
 
+    logger.info(f"[*] [{tv_label}] Monitoring Athan playback status...")
+    start_time = time.time()
+    playback_started = False
+
+    while (time.time() - start_time) < max_duration:
+        if _stop_playback_event.is_set():
+            logger.info(f"[*] [{tv_label}] Stop requested by user during {prayer_name} Athan.")
+            break
+        try:
+            info = av_transport.GetTransportInfo(InstanceID=0)
+            state = info.get("CurrentTransportState", "")
+
+            if state == "PLAYING" and not playback_started:
+                playback_started = True
+                if rendering_control:
+                    if target_volume is not None:
+                        try:
+                            rendering_control.SetVolume(
+                                InstanceID=0, Channel="Master", DesiredVolume=target_volume
+                            )
+                            volume_changed = True
+                            logger.info(
+                                f"[+] [{tv_label}] Playback started; set volume to {target_volume} (profile: {prayer_name})."
+                            )
+                        except Exception as e:
+                            logger.warning(f"[-] [{tv_label}] RenderingControl volume adjustment failed: {e}")
+
+                    if original_mute == 1:
+                        try:
+                            logger.info(f"[+] [{tv_label}] TV was muted; unmuting for Athan...")
+                            rendering_control.SetMute(InstanceID=0, Channel="Master", DesiredMute=0)
+                            mute_changed = True
+                        except Exception as e:
+                            logger.warning(f"[-] [{tv_label}] RenderingControl unmute failed: {e}")
+
+            elif playback_started and state in ("STOPPED", "NO_MEDIA_PRESENT"):
+                logger.info(f"[+] [{tv_label}] Athan finished (UPnP State: {state}).")
+                break
+        except Exception as e:
+            logger.warning(f"[!] [{tv_label}] Error polling UPnP state: {e}")
+            with _upnp_cache_lock:
+                _cached_upnp_devices.pop(tv_ip, None)
+            break
+
+        if _stop_playback_event.wait(0.3 if not playback_started else 1.0):
+            logger.info(f"[*] [{tv_label}] Stop requested by user during {prayer_name} Athan.")
+            break
+    else:
+        logger.info(f"[!] [{tv_label}] Reached safety timeout. Proceeding to restore TV state.")
+
     try:
-        logger.info("[*] Monitoring Athan playback status...")
-        start_time = time.time()
-        playback_started = False
+        av_transport.Stop(InstanceID=0)
+    except Exception:
+        pass
 
-        while (time.time() - start_time) < max_duration:
-            if _stop_playback_event.is_set():
-                logger.info(f"[*] Stop requested by user during {prayer_name} Athan.")
-                break
-            try:
-                info = av_transport.GetTransportInfo(InstanceID=0)
-                state = info.get("CurrentTransportState", "")
+    # 1. Restore Volume
+    if volume_changed and rendering_control and original_volume is not None and restore_volume:
+        try:
+            logger.info(f"[*] [{tv_label}] Restoring TV volume to {original_volume}...")
+            rendering_control.SetVolume(InstanceID=0, Channel="Master", DesiredVolume=original_volume)
+            logger.info(f"[+] [{tv_label}] TV volume restored to {original_volume}.")
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] Failed to restore volume: {e}")
 
-                if state == "PLAYING" and not playback_started:
-                    playback_started = True
-                    if rendering_control:
-                        if target_volume is not None:
-                            try:
-                                rendering_control.SetVolume(
-                                    InstanceID=0, Channel="Master", DesiredVolume=target_volume
-                                )
-                                volume_changed = True
-                                logger.info(
-                                    f"[+] Playback started; set TV volume to {target_volume} (profile: {prayer_name})."
-                                )
-                            except Exception as e:
-                                logger.warning(f"[-] RenderingControl volume adjustment failed: {e}")
+    # 2. Restore Mute State
+    if mute_changed and rendering_control and original_mute == 1 and restore_mute:
+        try:
+            logger.info(f"[*] [{tv_label}] Restoring prior TV mute state (Muted)...")
+            rendering_control.SetMute(InstanceID=0, Channel="Master", DesiredMute=1)
+            logger.info(f"[+] [{tv_label}] Prior mute state restored.")
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] Failed to restore mute state: {e}")
 
-                        if original_mute == 1:
-                            try:
-                                logger.info("[+] TV was muted; unmuting for Athan...")
-                                rendering_control.SetMute(InstanceID=0, Channel="Master", DesiredMute=0)
-                                mute_changed = True
-                            except Exception as e:
-                                logger.warning(f"[-] RenderingControl unmute failed: {e}")
-
-                elif playback_started and state in ("STOPPED", "NO_MEDIA_PRESENT"):
-                    logger.info(f"[+] Athan finished (UPnP State: {state}).")
-                    break
-            except Exception as e:
-                logger.warning(f"[!] Error polling UPnP state: {e}")
-                _cached_upnp_device = None
-                break
-
-            if _stop_playback_event.wait(0.3 if not playback_started else 1.0):
-                logger.info(f"[*] Stop requested by user during {prayer_name} Athan.")
-                break
+    # 3. Handle TV Standby or App Restoration
+    if was_tv_sleeping and turn_off_if_woken:
+        logger.info(f"[*] [{tv_label}] TV was in standby before Athan; putting TV back to standby...")
+        time.sleep(1.0)
+        off_ok = turn_off_tv(max_attempts=3, tv_ip=tv_ip, token_file=token_file, tv_label=tv_label)
+        if off_ok:
+            notification_manager.notify(
+                event_type="tv_woke_up",
+                title=f"{tv_label} Returned to Standby",
+                message=f"{tv_label} returned to standby after {prayer_name} Athan.",
+                prayer_name=prayer_name,
+            )
         else:
-            logger.info("[!] Reached safety timeout. Proceeding to restore TV state.")
+            notification_manager.notify(
+                event_type="errors",
+                title=f"{tv_label} Standby Warning",
+                message=f"Could not confirm {tv_label} returned to standby after {prayer_name}.",
+                prayer_name=prayer_name,
+                level="warning",
+            )
+    else:
+        try:
+            tv = get_tv_ws(tv_ip=tv_ip, token_file=token_file)
 
+            if fallback_hdmi_key:
+                logger.info(f"[*] [{tv_label}] Switching explicitly to {fallback_hdmi_key}...")
+                tv.send_key(fallback_hdmi_key)
+            else:
+                logger.info(f"[*] [{tv_label}] Sending KEY_RETURN to close DLNA player and restore previous screen...")
+                tv.send_key("KEY_RETURN")
+
+            time.sleep(2.5)
+
+            if auto_resume:
+                logger.info(f"[+] [{tv_label}] Sending KEY_PLAY to resume media playback.")
+                tv.send_key("KEY_PLAY")
+
+            try:
+                tv.close()
+            except Exception:
+                pass
+
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] Failed to restore previous TV state via WebSocket: {e}")
+
+
+def _cast_single_tv_worker(
+    tv_item: dict[str, Any],
+    is_primary: bool,
+    prayer_name: str,
+    active_media_name: str,
+    base_volume: int,
+    prayer_wol_allowed: bool,
+    cfg: dict[str, Any],
+) -> bool:
+    """Runs the full wake -> cast -> monitor -> restore lifecycle for one TV. Returns True if cast succeeded."""
+    tv_ip = tv_item["ip"]
+    tv_mac = tv_item.get("mac", "")
+    tv_label = tv_item.get("name") or "TV"
+    token_file = get_tv_token_file(tv_item, is_primary=is_primary)
+    wake_on_lan = bool(tv_item.get("wake_on_lan", True) and prayer_wol_allowed)
+    turn_off_if_woken = bool(tv_item.get("turn_off_if_woken", True))
+    wake_timeout = cfg["wake_timeout_sec"]
+    http_port = cfg["http_port"]
+    vol_offset = int(tv_item.get("volume_offset", 0) or 0)
+    target_volume = max(0, min(100, base_volume + vol_offset))
+
+    was_tv_sleeping = False
+
+    # 1. Detect true TV power state
+    initial_power_state = get_tv_power_state(tv_ip=tv_ip)
+    if initial_power_state == "on":
+        was_tv_sleeping = False
+    elif initial_power_state == "standby":
+        was_tv_sleeping = True
+    else:
+        was_tv_sleeping = not is_tv_online(0.6, tv_ip=tv_ip)
+
+    if was_tv_sleeping:
+        if wake_on_lan and tv_mac:
+            logger.info(f"[*] [{tv_label}] TV is in standby (PowerState: {initial_power_state}). Initiating Wake-on-LAN...")
+            with _upnp_cache_lock:
+                _cached_upnp_devices.pop(tv_ip, None)
+
+            start_wake = time.time()
+            woken = False
+
+            while (time.time() - start_wake) < wake_timeout and not _stop_playback_event.is_set():
+                send_wake_on_lan(tv_mac, count=3, tv_ip=tv_ip)
+
+                for _ in range(3):
+                    if _stop_playback_event.wait(1.0):
+                        break
+                    curr_state = get_tv_power_state(tv_ip=tv_ip)
+                    if curr_state == "on":
+                        woken = True
+                        break
+                    if initial_power_state == "offline" and curr_state != "standby" and is_tv_online(0.5, tv_ip=tv_ip):
+                        woken = True
+                        break
+                if woken:
+                    boot_duration = round(time.time() - start_wake, 1)
+                    logger.info(f"[+] [{tv_label}] TV is awake and online after {boot_duration}s.")
+                    notification_manager.notify(
+                        event_type="tv_woke_up",
+                        title=f"{tv_label} Woken for Athan",
+                        message=f"Woke {tv_label} from standby in {boot_duration}s for {prayer_name}.",
+                        prayer_name=prayer_name,
+                    )
+                    break
+
+            if _stop_playback_event.is_set():
+                if woken and turn_off_if_woken:
+                    turn_off_tv(max_attempts=3, tv_ip=tv_ip, token_file=token_file, tv_label=tv_label)
+                return False
+
+            if not woken:
+                msg = (
+                    f"{tv_label} ({tv_ip}) did not respond to Wake-on-LAN within {wake_timeout}s. "
+                    "Verify 'Power On with Mobile' is ON in TV Network Expert Settings."
+                )
+                logger.warning(f"[-] {msg}")
+                notification_manager.notify(
+                    event_type="errors",
+                    title=f"{tv_label} Wake-on-LAN Failed",
+                    message=msg,
+                    prayer_name=prayer_name,
+                    level="error",
+                )
+                return False
+
+            time.sleep(2)
+        else:
+            logger.warning(f"[-] [{tv_label}] TV is in standby and Wake-on-LAN is disabled.")
+            return False
+
+    # 2. Pause current activity via WebSocket (if TV was already running)
+    if not was_tv_sleeping:
+        try:
+            tv = get_tv_ws(tv_ip=tv_ip, token_file=token_file)
+            tv.send_key("KEY_PAUSE")
+            logger.info(f"[+] [{tv_label}] Sent KEY_PAUSE via WebSocket.")
+            try:
+                tv.close()
+            except Exception:
+                pass
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] WebSocket pause notice: {e}")
+
+    # 3. Discover UPnP Services
+    max_upnp_attempts = 4 if was_tv_sleeping else 1
+    av_transport = None
+    rendering_control = None
+
+    for attempt in range(max_upnp_attempts):
+        av_transport, rendering_control = get_tv_upnp_services(tv_ip=tv_ip)
+        if av_transport:
+            break
+        if attempt < max_upnp_attempts - 1:
+            logger.info(f"[*] [{tv_label}] Waiting for UPnP services (attempt {attempt + 1}/{max_upnp_attempts})...")
+            time.sleep(2.5)
+
+    if not av_transport:
+        msg = f"Could not find UPnP AVTransport on {tv_label} ({tv_ip}). Verify TV is ON and accessible."
+        logger.error(f"[-] {msg}")
+        notification_manager.notify(
+            event_type="errors",
+            title=f"{tv_label} Cast Failed",
+            message=msg,
+            prayer_name=prayer_name,
+            level="error",
+        )
+        if was_tv_sleeping and turn_off_if_woken:
+            turn_off_tv(max_attempts=3, tv_ip=tv_ip, token_file=token_file, tv_label=tv_label)
+        return False
+
+    # 4. Read current Volume & Mute state (wait until PLAYING to adjust)
+    original_volume = None
+    original_mute = None
+
+    if rendering_control:
+        try:
+            vol_info = rendering_control.GetVolume(InstanceID=0, Channel="Master")
+            original_volume = int(vol_info.get("CurrentVolume", 0))
+            logger.info(
+                f"[+] [{tv_label}] Current volume: {original_volume} (will change to {target_volume} once casting starts)"
+            )
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] RenderingControl volume read failed: {e}")
+
+        try:
+            mute_info = rendering_control.GetMute(InstanceID=0, Channel="Master")
+            original_mute = int(mute_info.get("CurrentMute", 0))
+        except Exception as e:
+            logger.warning(f"[-] [{tv_label}] RenderingControl mute check failed: {e}")
+
+    # 5. Build stream URL and metadata
+    pc_ip = get_local_ip(tv_ip)
+    encoded_filename = urllib.parse.quote(active_media_name)
+    media_url = f"http://{pc_ip}:{http_port}/{encoded_filename}"
+    metadata = get_didl_metadata(media_url, active_media_name)
+
+    # 6. Cast via UPnP AVTransport
+    try:
         try:
             av_transport.Stop(InstanceID=0)
         except Exception:
             pass
 
-        # 1. Restore Volume
-        if volume_changed and rendering_control and original_volume is not None and restore_volume:
-            try:
-                logger.info(f"[*] Restoring TV volume to {original_volume}...")
-                rendering_control.SetVolume(InstanceID=0, Channel="Master", DesiredVolume=original_volume)
-                logger.info(f"[+] TV volume restored to {original_volume}.")
-            except Exception as e:
-                logger.warning(f"[-] Failed to restore volume: {e}")
+        logger.info(f"[*] [{tv_label}] Casting {media_url} ({active_media_name})...")
+        try:
+            av_transport.SetAVTransportURI(
+                InstanceID=0,
+                CurrentURI=media_url,
+                CurrentURIMetaData=metadata,
+            )
+        except Exception:
+            av_transport.SetAVTransportURI(
+                InstanceID=0,
+                CurrentURI=media_url,
+                CurrentURIMetaData="",
+            )
 
-        # 2. Restore Mute State
-        if mute_changed and rendering_control and original_mute == 1 and restore_mute:
-            try:
-                logger.info("[*] Restoring prior TV mute state (Muted)...")
-                rendering_control.SetMute(InstanceID=0, Channel="Master", DesiredMute=1)
-                logger.info("[+] Prior mute state restored.")
-            except Exception as e:
-                logger.warning(f"[-] Failed to restore mute state: {e}")
-
-        # 3. Handle TV Standby or App Restoration
-        if was_tv_sleeping and turn_off_if_woken:
-            logger.info("[*] TV was in standby before Athan; putting TV back to standby...")
-            time.sleep(1.0)
-            off_ok = turn_off_tv(max_attempts=3)
-            if off_ok:
-                notification_manager.notify(
-                    event_type="tv_woke_up",
-                    title="TV Returned to Standby",
-                    message=f"TV returned to standby after {prayer_name} Athan.",
-                    prayer_name=prayer_name,
-                )
-            else:
-                notification_manager.notify(
-                    event_type="errors",
-                    title="TV Standby Warning",
-                    message=f"Could not confirm TV returned to standby after {prayer_name}.",
-                    prayer_name=prayer_name,
-                    level="warning",
-                )
-        else:
-            try:
-                tv = get_tv_ws()
-
-                if fallback_hdmi_key:
-                    logger.info(f"[*] Switching explicitly to {fallback_hdmi_key}...")
-                    tv.send_key(fallback_hdmi_key)
-                else:
-                    logger.info("[*] Sending KEY_RETURN to close DLNA player and restore previous screen...")
-                    tv.send_key("KEY_RETURN")
-
-                time.sleep(2.5)
-
-                if auto_resume:
-                    logger.info("[+] Sending KEY_PLAY to resume media playback.")
-                    tv.send_key("KEY_PLAY")
-
-                try:
-                    tv.close()
-                except Exception:
-                    pass
-
-            except Exception as e:
-                logger.warning(f"[-] Failed to restore previous TV state via WebSocket: {e}")
+        av_transport.Play(InstanceID=0, Speed="1")
+        logger.info(f"[+] [{tv_label}] Athan media ({active_media_name}) is playing.")
 
         notification_manager.notify(
-            event_type="athan_finished",
-            title=f"{prayer_name} Athan Finished",
-            message=f"{prayer_name} Athan completed and TV state was restored.",
+            event_type="athan_started",
+            title=f"{prayer_name} Athan Playing",
+            message=f"Casting {active_media_name} to {tv_label} (Vol: {target_volume}).",
             prayer_name=prayer_name,
         )
 
-    finally:
-        set_playback_state(False)
-        _stop_playback_event.clear()
-        _playback_lock.release()
+        # 7. Monitor and restore
+        wait_for_completion_and_restore(
+            av_transport=av_transport,
+            rendering_control=rendering_control,
+            original_volume=original_volume,
+            original_mute=original_mute,
+            target_volume=target_volume,
+            was_tv_sleeping=was_tv_sleeping,
+            prayer_name=prayer_name,
+            tv_cfg=tv_item,
+            is_primary=is_primary,
+        )
+        return True
+
+    except Exception as e:
+        logger.error(f"[-] [{tv_label}] Failed to cast media via DLNA: {e}")
+        notification_manager.notify(
+            event_type="errors",
+            title=f"{tv_label} DLNA Cast Error",
+            message=f"Failed to cast {prayer_name} Athan to {tv_label}: {e}",
+            prayer_name=prayer_name,
+            level="error",
+        )
+        if was_tv_sleeping and turn_off_if_woken:
+            turn_off_tv(max_attempts=3, tv_ip=tv_ip, token_file=token_file, tv_label=tv_label)
+        return False
 
 
-def trigger_athan(prayer_name: str = "Prayer"):
-    """Wakes TV if needed, casts the Athan media, adjusts volume on start, and restores state."""
-    global _cached_upnp_device
+def trigger_athan(prayer_name: str = "Prayer", target_tv_id: str | None = None):
+    """Wakes configured TV(s), casts Athan media in parallel, adjusts volume on start, and restores state."""
     cfg = config_manager.get_all()
     tz = config_manager.get_timezone()
     logger.info(f"\n[{datetime.datetime.now(tz).strftime('%H:%M:%S')}] Triggering {prayer_name} Athan!")
@@ -2278,229 +2662,92 @@ def trigger_athan(prayer_name: str = "Prayer"):
         update_tray_icon()
         return
 
+    all_tvs = get_configured_tvs(cfg)
+    primary_id = all_tvs[0].get("id", "tv-1")
+    if target_tv_id:
+        target_tvs = [t for t in all_tvs if t.get("id") == target_tv_id]
+        if not target_tvs:
+            logger.warning(f"[-] Requested TV ID '{target_tv_id}' not found.")
+            return
+    else:
+        target_tvs = [t for t in all_tvs if t.get("enabled", True)]
+        if not target_tvs:
+            logger.warning("[-] No enabled TVs configured. Skipping Athan.")
+            return
+
     if not _playback_lock.acquire(blocking=False):
         logger.warning(f"[!] Athan playback is already in progress. Skipping trigger for {prayer_name}.")
         return
 
-    tv_ip = cfg["tv_ip"]
-    tv_mac = cfg["tv_mac"]
-    prayer_wol_allowed = cfg.get("prayer_wake_on_lan", {}).get(prayer_name, True) if prayer_name in PRAYER_NAMES else True
-    wake_on_lan = bool(cfg["wake_on_lan"] and prayer_wol_allowed)
-    turn_off_if_woken = cfg["turn_off_if_woken"]
-    wake_timeout = cfg["wake_timeout_sec"]
-    http_port = cfg["http_port"]
-
-    was_tv_sleeping = False
-
-    # 1. Detect true TV power state
-    initial_power_state = get_tv_power_state()
-    if initial_power_state == "on":
-        was_tv_sleeping = False
-    elif initial_power_state == "standby":
-        was_tv_sleeping = True
-    else:
-        was_tv_sleeping = not is_tv_online(0.6)
-
-    if was_tv_sleeping:
-        if wake_on_lan and tv_mac:
-            logger.info(f"[*] TV is in standby (PowerState: {initial_power_state}). Initiating Wake-on-LAN sequence...")
-            _cached_upnp_device = None
-
-            start_wake = time.time()
-            woken = False
-
-            while (time.time() - start_wake) < wake_timeout:
-                send_wake_on_lan(tv_mac, count=3)
-
-                for _ in range(3):
-                    time.sleep(1)
-                    curr_state = get_tv_power_state()
-                    if curr_state == "on":
-                        woken = True
-                        break
-                    if initial_power_state == "offline" and curr_state != "standby" and is_tv_online(0.5):
-                        woken = True
-                        break
-                if woken:
-                    boot_duration = round(time.time() - start_wake, 1)
-                    logger.info(f"[+] TV is awake and online after {boot_duration}s.")
-                    notification_manager.notify(
-                        event_type="tv_woke_up",
-                        title="TV Woken for Athan",
-                        message=f"Woke TV from standby in {boot_duration}s for {prayer_name}.",
-                        prayer_name=prayer_name,
-                    )
-                    break
-
-            if not woken:
-                msg = (
-                    f"TV did not respond to Wake-on-LAN within {wake_timeout}s. "
-                    "Verify 'Power On with Mobile' is ON in TV Network Expert Settings."
-                )
-                logger.warning(f"[-] {msg}")
-                notification_manager.notify(
-                    event_type="errors",
-                    title="Wake-on-LAN Failed",
-                    message=msg,
-                    prayer_name=prayer_name,
-                    level="error",
-                )
-                _playback_lock.release()
-                return
-
-            time.sleep(2)
-        else:
-            logger.warning("[-] TV is in standby and Wake-on-LAN is disabled.")
-            _playback_lock.release()
-            return
-
-    # 2. Pause current activity via WebSocket (if TV was already running)
-    if not was_tv_sleeping:
-        try:
-            tv = get_tv_ws()
-            tv.send_key("KEY_PAUSE")
-            logger.info("[+] Sent KEY_PAUSE via WebSocket.")
-            try:
-                tv.close()
-            except Exception:
-                pass
-        except Exception as e:
-            logger.warning(f"[-] WebSocket pause notice: {e}")
-
-    # 3. Discover UPnP Services
-    max_upnp_attempts = 4 if was_tv_sleeping else 1
-    av_transport = None
-    rendering_control = None
-
-    for attempt in range(max_upnp_attempts):
-        av_transport, rendering_control = get_tv_upnp_services()
-        if av_transport:
-            break
-        if attempt < max_upnp_attempts - 1:
-            logger.info(f"[*] Waiting for TV UPnP services to finish booting (attempt {attempt + 1}/{max_upnp_attempts})...")
-            time.sleep(2.5)
-
-    if not av_transport:
-        msg = f"Could not find UPnP AVTransport on {tv_ip}. Verify TV is ON and accessible."
-        logger.error(f"[-] {msg}")
-        notification_manager.notify(
-            event_type="errors",
-            title="TV Cast Failed",
-            message=msg,
-            prayer_name=prayer_name,
-            level="error",
-        )
-        if was_tv_sleeping and turn_off_if_woken:
-            turn_off_tv(max_attempts=3)
-        _playback_lock.release()
-        return
-
-    # 4. Read current Volume & Mute state (wait until PLAYING to adjust)
-    original_volume = None
-    original_mute = None
-    target_volume = cfg["athan_volumes"].get(prayer_name, cfg["athan_default_volume"])
-
-    if rendering_control:
-        if target_volume is not None:
-            try:
-                vol_info = rendering_control.GetVolume(InstanceID=0, Channel="Master")
-                original_volume = int(vol_info.get("CurrentVolume", 0))
-                logger.info(
-                    f"[+] Current TV volume: {original_volume} (will change to {target_volume} once casting starts)"
-                )
-            except Exception as e:
-                logger.warning(f"[-] RenderingControl volume read failed: {e}")
-
-        try:
-            mute_info = rendering_control.GetMute(InstanceID=0, Channel="Master")
-            original_mute = int(mute_info.get("CurrentMute", 0))
-        except Exception as e:
-            logger.warning(f"[-] RenderingControl mute check failed: {e}")
-
-    # 5. Build stream URL and metadata
     active_media_name, _ = resolve_media_file(prayer_name)
-    pc_ip = get_local_ip()
-    encoded_filename = urllib.parse.quote(active_media_name)
-    media_url = f"http://{pc_ip}:{http_port}/{encoded_filename}"
-    metadata = get_didl_metadata(media_url, active_media_name)
+    base_volume = cfg["athan_volumes"].get(prayer_name, cfg["athan_default_volume"])
+    prayer_wol_allowed = cfg.get("prayer_wake_on_lan", {}).get(prayer_name, True) if prayer_name in PRAYER_NAMES else True
 
-    # 6. Cast via UPnP AVTransport
-    try:
+    _stop_playback_event.clear()
+    set_playback_state(True, prayer_name, active_media_name, [t.get("name", "TV") for t in target_tvs])
+
+    def _coordinator():
+        succeeded_tvs: list[str] = []
         try:
-            av_transport.Stop(InstanceID=0)
-        except Exception:
-            pass
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(target_tvs)) as pool:
+                future_map = {
+                    pool.submit(
+                        _cast_single_tv_worker,
+                        tv_item,
+                        tv_item.get("id") == primary_id,
+                        prayer_name,
+                        active_media_name,
+                        base_volume,
+                        prayer_wol_allowed,
+                        cfg,
+                    ): tv_item
+                    for tv_item in target_tvs
+                }
+                for fut, tv_item in future_map.items():
+                    try:
+                        if fut.result():
+                            succeeded_tvs.append(tv_item.get("name", "TV"))
+                    except Exception as e:
+                        logger.error(f"[-] [{tv_item.get('name', 'TV')}] Worker error: {e}")
 
-        logger.info(f"[*] Casting {media_url} ({active_media_name}) to TV...")
+            if succeeded_tvs:
+                tv_desc = ", ".join(succeeded_tvs)
+                notification_manager.notify(
+                    event_type="athan_finished",
+                    title=f"{prayer_name} Athan Finished",
+                    message=f"{prayer_name} Athan completed and restored on {tv_desc}.",
+                    prayer_name=prayer_name,
+                )
+        finally:
+            set_playback_state(False)
+            _stop_playback_event.clear()
+            _playback_lock.release()
+
+    threading.Thread(target=_coordinator, daemon=True).start()
+
+
+def test_volume_upnp(tv_id: str | None = None):
+    """Helper to test UPnP volume reading and setting on a specific TV or all enabled TVs."""
+    cfg = config_manager.get_all()
+    all_tvs = get_configured_tvs(cfg)
+    targets = [t for t in all_tvs if t.get("id") == tv_id] if tv_id else ([t for t in all_tvs if t.get("enabled", True)] or all_tvs[:1])
+    default_vol = cfg.get("athan_default_volume", 6)
+
+    for tv_item in targets:
+        tv_ip = tv_item["ip"]
+        tv_label = tv_item.get("name", "TV")
+        _, rendering_control = get_tv_upnp_services(tv_ip=tv_ip)
+        if not rendering_control:
+            logger.warning(f"[-] [{tv_label}] RenderingControl service not found ({tv_ip}).")
+            continue
+        target_vol = max(0, min(100, default_vol + int(tv_item.get("volume_offset", 0) or 0)))
         try:
-            av_transport.SetAVTransportURI(
-                InstanceID=0,
-                CurrentURI=media_url,
-                CurrentURIMetaData=metadata,
-            )
-        except Exception:
-            av_transport.SetAVTransportURI(
-                InstanceID=0,
-                CurrentURI=media_url,
-                CurrentURIMetaData="",
-            )
-
-        av_transport.Play(InstanceID=0, Speed="1")
-        _stop_playback_event.clear()
-        set_playback_state(True, prayer_name, active_media_name)
-        logger.info(f"[+] Athan media ({active_media_name}) is playing.")
-
-        notification_manager.notify(
-            event_type="athan_started",
-            title=f"{prayer_name} Athan Playing",
-            message=f"Casting {active_media_name} to TV (Vol: {target_volume}).",
-            prayer_name=prayer_name,
-        )
-
-        # 7. Monitor in background thread
-        monitor_thread = threading.Thread(
-            target=wait_for_completion_and_restore,
-            args=(
-                av_transport,
-                rendering_control,
-                original_volume,
-                original_mute,
-                target_volume,
-                was_tv_sleeping,
-                prayer_name,
-            ),
-            daemon=True,
-        )
-        monitor_thread.start()
-
-    except Exception as e:
-        logger.error(f"[-] Failed to cast media via DLNA: {e}")
-        notification_manager.notify(
-            event_type="errors",
-            title="DLNA Cast Error",
-            message=f"Failed to cast {prayer_name} Athan: {e}",
-            prayer_name=prayer_name,
-            level="error",
-        )
-        if was_tv_sleeping and turn_off_if_woken:
-            turn_off_tv(max_attempts=3)
-        _playback_lock.release()
-
-
-def test_volume_upnp():
-    """Helper to test UPnP volume reading and setting."""
-    _, rendering_control = get_tv_upnp_services()
-    if not rendering_control:
-        logger.warning("[-] RenderingControl service not found.")
-        return
-    default_vol = config_manager.get("athan_default_volume", 6)
-    try:
-        vol = rendering_control.GetVolume(InstanceID=0, Channel="Master").get("CurrentVolume", 0)
-        logger.info(f"[+] Read TV volume: {vol}")
-        rendering_control.SetVolume(InstanceID=0, Channel="Master", DesiredVolume=default_vol)
-        logger.info(f"[+] Tested setting volume to {default_vol}")
-    except Exception as e:
-        logger.error(f"[-] Volume test error: {e}")
+            vol = rendering_control.GetVolume(InstanceID=0, Channel="Master").get("CurrentVolume", 0)
+            logger.info(f"[+] [{tv_label}] Read TV volume: {vol}")
+            rendering_control.SetVolume(InstanceID=0, Channel="Master", DesiredVolume=target_vol)
+            logger.info(f"[+] [{tv_label}] Tested setting volume to {target_vol}")
+        except Exception as e:
+            logger.error(f"[-] [{tv_label}] Volume test error: {e}")
 
 
 # ================= SCHEDULING =================

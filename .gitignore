@@ -1,7 +1,7 @@
 # Personal configuration, tokens & secrets (never commit!)
 config.json
 config.json.tmp
-tv_token.txt
+tv_token*.txt
 .env
 caddy.env
 Caddyfile
